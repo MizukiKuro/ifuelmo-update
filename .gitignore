@@ -1,0 +1,20 @@
+# Secrets & live hosting configs (upload manually via InfinityFree FTP)
+BackEnd/config.php
+BackEnd/config/database.php
+.env
+.env.*
+
+# Python / ML caches & virtual environments
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# User-uploaded evidence & OS/editor clutter
+BackEnd/uploads/evidence/*
+!BackEnd/uploads/evidence/.gitkeep
+.DS_Store
+Thumbs.db
+*.log

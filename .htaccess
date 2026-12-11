@@ -1,0 +1,28 @@
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # FrontEnd static assets
+    RewriteRule ^assets/(.*)$ FrontEnd/assets/$1 [L]
+
+    # Uploaded evidence images
+    RewriteRule ^uploads/(.*)$ BackEnd/uploads/$1 [L]
+
+    # IOT endpoints & device APIs
+    RewriteRule ^device_data\.php$ IOT/device_data.php [L]
+    RewriteRule ^reset_device_wifi\.php$ IOT/reset_device_wifi.php [L]
+    RewriteRule ^unpair_device\.php$ IOT/unpair_device.php [L]
+    RewriteRule ^api/device/(.*)$ IOT/api/device/$1 [L]
+    RewriteRule ^api/thingspeak\.php$ IOT/api/thingspeak.php [L]
+
+    # Machine Learning PHP bridges
+    RewriteRule ^(ml_run_prediction|ml_latest|ml_results|ml_import_prediction|ml_export|ml_export_all|ml_simulator)\.php$ "Machine Learning/$1.php" [L]
+    RewriteRule ^api/admin/run_price_forecast\.php$ "Machine Learning/run_price_forecast.php" [L]
+    RewriteRule ^api/cron_price_forecast\.php$ "Machine Learning/cron_price_forecast.php" [L]
+
+    # BackEnd API & endpoints
+    RewriteRule ^api/(.*)$ BackEnd/api/$1 [L]
+    RewriteRule ^(clear_notifications|delete_history|live_estimate|notification_check|price_requests|save_threshold|track|track_test)\.php$ BackEnd/$1.php [L]
+</IfModule>
