@@ -453,7 +453,7 @@ window.Admin = (function () {
 
     let lastOnlineSourceLabel = 'online_benchmark';
 
-    async function fetchOnlinePricesPreview(silent = false) {
+    async function fetchOnlinePricesPreview(silent = false, retryAttempt = 0) {
         const metaEl = document.getElementById('onlineSyncMeta');
         const inputsEl = document.getElementById('onlineSyncInputs');
         const btn = document.getElementById('btnFetchOnlinePrices');
@@ -461,10 +461,17 @@ window.Admin = (function () {
 
         if (!silent) {
             if (btn) btn.disabled = true;
-            metaEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Checking Philippines online fuel benchmark prices &amp; Cebu DB averages...';
+            metaEl.innerHTML = retryAttempt > 0
+                ? '<i class="fa-solid fa-spinner fa-spin"></i> Render ML server finished waking up — retrying online price fetch...'
+                : '<i class="fa-solid fa-spinner fa-spin"></i> Checking Philippines online fuel benchmark prices &amp; Cebu DB averages...';
         }
         try {
             const data = await api('api/admin/sync_online_prices.php?action=preview&_t=' + Date.now(), { cache: 'no-store' });
+            if (!silent && retryAttempt === 0 && !data.online_available && /waking up|timed out/i.test(String(data.error || ''))) {
+                metaEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> ML server on Render is waking up — retrying automatically in 3s...';
+                await new Promise(r => setTimeout(r, 3000));
+                return fetchOnlinePricesPreview(false, 1);
+            }
             lastOnlineSourceLabel = data.source || 'unavailable';
             const st = data.stats || {};
             const sourceBadge = data.online_available

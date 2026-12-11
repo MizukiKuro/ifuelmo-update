@@ -3,6 +3,7 @@
 // File: index.php — V4 (Full Consolidated Update)
 // ============================================================
 session_start();
+require_once __DIR__ . '/BackEnd/config.php';
 require_once __DIR__ . '/BackEnd/config/database.php';
 require_once __DIR__ . '/BackEnd/includes/functions.php';
 require_once __DIR__ . '/BackEnd/includes/csrf.php';
@@ -1551,6 +1552,10 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
     <script>
         window.CSRF_USER = <?= json_encode(csrf_token('user')) ?>;
         window.IFUELMO_TANK_LITERS = <?= json_encode($activeTankLiters) ?>;
+        window.IFUELMO_ML_HEALTH_URL = <?= json_encode((defined('ML_API_URL') && trim((string)ML_API_URL) !== '') ? rtrim(trim((string)ML_API_URL), '/') . '/health' : '') ?>;
+        if (window.IFUELMO_ML_HEALTH_URL && document.body.classList.contains('logged-in')) {
+            fetch(window.IFUELMO_ML_HEALTH_URL, { mode: 'no-cors', cache: 'no-store' }).catch(() => {});
+        }
     </script>
     <?php
     function asset_ver(string $relPath): int
@@ -2989,15 +2994,28 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                     btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Predicting...';
                 }
                 try {
-                    const res = await fetch('ml_run_prediction.php', {
-                        method: 'POST',
-                        credentials: 'same-origin',
-                        headers: {
-                            'Accept': 'application/json',
-                            'X-CSRF-Token': window.CSRF_USER || ''
+                    const callPredict = async () => {
+                        const res = await fetch('ml_run_prediction.php', {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: {
+                                'Accept': 'application/json',
+                                'X-CSRF-Token': window.CSRF_USER || ''
+                            }
+                        });
+                        const data = await res.json();
+                        return { res, data };
+                    };
+
+                    let { res, data } = await callPredict();
+                    if ((!res.ok || !data.success) && (res.status === 502 || /waking up|timed out/i.test(String(data.message || '')))) {
+                        if (btn) {
+                            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Waking ML server... retrying';
                         }
-                    });
-                    const data = await res.json();
+                        await new Promise(r => setTimeout(r, 3000));
+                        ({ res, data } = await callPredict());
+                    }
+
                     if (!res.ok || !data.success) {
                         throw new Error(data.message || 'Prediction failed.');
                     }

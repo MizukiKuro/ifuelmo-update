@@ -1,5 +1,6 @@
 <?php
 session_start();
+require_once __DIR__ . '/BackEnd/config.php';
 require_once __DIR__ . '/BackEnd/config/database.php';
 
 // Protect the page (allow ?logout=1 to clear session cleanly even if token expired)
@@ -689,6 +690,10 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
+    window.IFUELMO_ML_HEALTH_URL = <?= json_encode((defined('ML_API_URL') && trim((string)ML_API_URL) !== '') ? rtrim(trim((string)ML_API_URL), '/') . '/health' : '') ?>;
+    if (window.IFUELMO_ML_HEALTH_URL) {
+        fetch(window.IFUELMO_ML_HEALTH_URL, { mode: 'no-cors', cache: 'no-store' }).catch(() => {});
+    }
     const menuToggle = document.getElementById('menuToggle'); const sideMenu = document.getElementById('sideMenu'); const menuOverlay = document.getElementById('menuOverlay');
     function toggleMenu() { sideMenu.classList.toggle('open'); menuOverlay.classList.toggle('active'); }
     menuToggle.addEventListener('click', toggleMenu); menuOverlay.addEventListener('click', toggleMenu);

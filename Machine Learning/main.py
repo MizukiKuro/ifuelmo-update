@@ -98,7 +98,7 @@ class MarketPricesRequest(BaseModel):
 # ------------------------------------------------------------
 # Root & Health check
 # ------------------------------------------------------------
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 def root() -> dict:
     return {
         "status": "ok",
@@ -113,7 +113,7 @@ def root() -> dict:
     }
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health() -> dict:
     return {
         "status": "ok",
@@ -138,19 +138,23 @@ def predict_consumption(req: ConsumptionPredictRequest) -> dict:
     train_rows = sensor_rows if len(sensor_rows) >= 10 else rows
 
     if len(train_rows) >= 10:
-        import pandas as pd
         from sklearn.ensemble import RandomForestRegressor
 
-        df = pd.DataFrame([r.model_dump() for r in train_rows])
-        feature_cols = ["fuel_percentage", "distance_km", "average_speed_kmh", "stop_count"]
-        X = df[feature_cols].values
-        y = df["consumption_rate"].values
+        X = np.asarray(
+            [
+                [r.fuel_percentage, r.distance_km, r.average_speed_kmh, r.stop_count]
+                for r in train_rows
+            ],
+            dtype=float,
+        )
+        y = np.asarray([r.consumption_rate for r in train_rows], dtype=float)
 
         model = RandomForestRegressor(
-            n_estimators=100,
+            n_estimators=50,
             max_depth=8,
             min_samples_leaf=2,
             random_state=42,
+            n_jobs=1,
         )
         model.fit(X, y)
 
