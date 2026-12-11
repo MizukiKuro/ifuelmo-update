@@ -7,8 +7,10 @@ $dbname   = 'YOUR_MYSQL_DB_NAME';
 $username = 'YOUR_MYSQL_USER';
 $password = 'YOUR_MYSQL_PASSWORD';
 
-try {
-    $pdo = new PDO(
+function db_create_pdo(): PDO
+{
+    global $host, $dbname, $username, $password;
+    $conn = new PDO(
         "mysql:host=$host;dbname=$dbname;charset=utf8mb4",
         $username,
         $password,
@@ -18,7 +20,22 @@ try {
             PDO::ATTR_EMULATE_PREPARES   => false,
         ]
     );
-    $pdo->exec("SET time_zone = '+08:00'");
+    $conn->exec("SET time_zone = '+08:00'");
+    return $conn;
+}
+
+function db_ensure_alive(PDO &$pdo): void
+{
+    try {
+        $pdo->query('SELECT 1');
+    } catch (Throwable $e) {
+        $pdo = db_create_pdo();
+        $GLOBALS['pdo'] = $pdo;
+    }
+}
+
+try {
+    $pdo = db_create_pdo();
 } catch (PDOException $e) {
     error_log('DB connect failed: ' . $e->getMessage());
     http_response_code(500);
