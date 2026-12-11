@@ -275,6 +275,7 @@ try {
                         'dt_seconds'             => $curDtSec,
                     ],
                 ], 8);
+                db_ensure_alive($pdo);
 
                 if (is_array($mlResp) && !empty($mlResp['success'])) {
                     $usedMl = true;

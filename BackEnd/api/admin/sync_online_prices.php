@@ -26,6 +26,24 @@ try {
             "SELECT id, key_name, display_name FROM fuel_types WHERE is_active = 1 ORDER BY sort_order, id"
         )->fetchAll(PDO::FETCH_ASSOC);
 
+        $activeStations = (int)$pdo->query("SELECT COUNT(*) FROM stations WHERE status = 'active'")->fetchColumn();
+        $totalRows = (int)$pdo->query(
+            "SELECT COUNT(*) FROM fuel_prices fp
+               JOIN stations s ON s.id = fp.station_id
+              WHERE s.status = 'active' AND fp.price > 0"
+        )->fetchColumn();
+        $manualOverrides = (int)$pdo->query(
+            "SELECT COUNT(*) FROM fuel_prices fp
+               JOIN stations s ON s.id = fp.station_id
+              WHERE s.status = 'active' AND fp.price > 0 AND fp.is_manual_override = 1"
+        )->fetchColumn();
+        $onlineSynced = (int)$pdo->query(
+            "SELECT COUNT(*) FROM fuel_prices fp
+               JOIN stations s ON s.id = fp.station_id
+              WHERE s.status = 'active' AND fp.price > 0 AND fp.is_manual_override = 0"
+        )->fetchColumn();
+        $expectedPairs = $activeStations * count($fuelTypes);
+
         $market = ml_fetch_ph_market_prices($pdo);
         $onlinePrices = is_array($market['prices'] ?? null) ? $market['prices'] : [];
         $localAvgs = is_array($market['local_averages'] ?? null) ? $market['local_averages'] : [];
@@ -44,24 +62,6 @@ try {
                 'suggested_price' => $onlineVal ?? $localVal,
             ];
         }
-
-        $activeStations = (int)$pdo->query("SELECT COUNT(*) FROM stations WHERE status = 'active'")->fetchColumn();
-        $totalRows = (int)$pdo->query(
-            "SELECT COUNT(*) FROM fuel_prices fp
-               JOIN stations s ON s.id = fp.station_id
-              WHERE s.status = 'active' AND fp.price > 0"
-        )->fetchColumn();
-        $manualOverrides = (int)$pdo->query(
-            "SELECT COUNT(*) FROM fuel_prices fp
-               JOIN stations s ON s.id = fp.station_id
-              WHERE s.status = 'active' AND fp.price > 0 AND fp.is_manual_override = 1"
-        )->fetchColumn();
-        $onlineSynced = (int)$pdo->query(
-            "SELECT COUNT(*) FROM fuel_prices fp
-               JOIN stations s ON s.id = fp.station_id
-              WHERE s.status = 'active' AND fp.price > 0 AND fp.is_manual_override = 0"
-        )->fetchColumn();
-        $expectedPairs = $activeStations * count($fuelTypes);
 
         admin_json([
             'success'           => true,

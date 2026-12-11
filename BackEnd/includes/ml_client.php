@@ -61,18 +61,23 @@ function ml_api_post(string $path, array $payload, int $timeoutSec = 45, ?string
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_HTTPHEADER     => $headers,
         CURLOPT_POSTFIELDS     => json_encode($payload),
-        CURLOPT_CONNECTTIMEOUT => min(10, $timeoutSec),
+        CURLOPT_CONNECTTIMEOUT => min(15, $timeoutSec),
         CURLOPT_TIMEOUT        => $timeoutSec,
         CURLOPT_SSL_VERIFYPEER => true,
     ]);
 
     $raw = curl_exec($ch);
     $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlErrNo = curl_errno($ch);
     $curlErr = curl_error($ch);
     curl_close($ch);
 
     if ($raw === false) {
-        $errorOut = 'ML API request failed: ' . ($curlErr ?: 'network error');
+        if ($curlErrNo === CURLE_OPERATION_TIMEDOUT) {
+            $errorOut = 'ML server on Render is waking up or timed out (' . $timeoutSec . 's). Please wait ~15 seconds and try again.';
+        } else {
+            $errorOut = 'ML API request failed: ' . ($curlErr ?: 'network error');
+        }
         return null;
     }
 
@@ -292,7 +297,7 @@ function ml_check_prediction_anomaly(PDO $pdo, int $userId, int $deviceId, int $
 /**
  * Runs Random Forest prediction on Render, saves ml_predictions row, and checks prediction anomaly.
  */
-function ml_generate_and_save_prediction(PDO $pdo, int $userId, array $device, ?float $fuelPctOverride = null, int $timeoutSec = 45): array
+function ml_generate_and_save_prediction(PDO &$pdo, int $userId, array $device, ?float $fuelPctOverride = null, int $timeoutSec = 45): array
 {
     if (!ml_api_is_configured()) {
         return ['success' => false, 'status' => 503, 'message' => 'ML_API_URL is not configured yet in config.php.'];
@@ -343,6 +348,7 @@ function ml_generate_and_save_prediction(PDO $pdo, int $userId, array $device, ?
 
     $err = null;
     $mlRes = ml_api_post('/predict/consumption', $payload, $timeoutSec, $err);
+    db_ensure_alive($pdo);
     if (!$mlRes || empty($mlRes['success'])) {
         return ['success' => false, 'status' => 502, 'message' => $err ?: 'Failed to reach Render ML API.'];
     }
@@ -406,7 +412,7 @@ function ml_generate_and_save_prediction(PDO $pdo, int $userId, array $device, ?
  * Fetches baseline station prices & history, runs ARIMA on Render,
  * and saves the resulting forecasts into fuel_forecasts + fuel_price_trends.
  */
-function ml_run_and_save_price_forecast(PDO $pdo, ?int $updatedByUserId = null): array
+function ml_run_and_save_price_forecast(PDO &$pdo, ?int $updatedByUserId = null): array
 {
     if (!ml_api_is_configured()) {
         return ['success' => false, 'status' => 503, 'message' => 'ML_API_URL is not configured yet in config.php.'];
@@ -466,6 +472,7 @@ function ml_run_and_save_price_forecast(PDO $pdo, ?int $updatedByUserId = null):
         'kerosene_base_price'  => round($keroBase, 2),
         'local_history_prices' => $localPrices,
     ], 45, $err);
+    db_ensure_alive($pdo);
 
     if (!$mlRes || empty($mlRes['success']) || empty($mlRes['forecasts'])) {
         return ['success' => false, 'status' => 502, 'message' => $err ?: 'Failed to run ARIMA forecast on Render.'];
@@ -542,7 +549,7 @@ function ml_run_and_save_price_forecast(PDO $pdo, ?int $updatedByUserId = null):
  * Fetch current online Philippines fuel benchmark prices (PHP/L) via Render ML service,
  * passing local Cebu DB averages as baseline context for Brent/FX fallback.
  */
-function ml_fetch_ph_market_prices(PDO $pdo): array
+function ml_fetch_ph_market_prices(PDO &$pdo): array
 {
     $localAverages = [];
     try {
@@ -582,6 +589,7 @@ function ml_fetch_ph_market_prices(PDO $pdo): array
         45,
         $mlErr
     );
+    db_ensure_alive($pdo);
 
     if (!is_array($res) || empty($res['prices'])) {
         return [

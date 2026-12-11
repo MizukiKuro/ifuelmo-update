@@ -13,17 +13,14 @@ import hmac
 import logging
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
-import numpy as np
-import pandas as pd
 import requests
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from sklearn.ensemble import IsolationForest, RandomForestRegressor
-from statsmodels.tsa.arima.model import ARIMA
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("ifuelmo-ml-api")
@@ -130,6 +127,8 @@ def health() -> dict:
 # ------------------------------------------------------------
 @app.post("/predict/consumption", dependencies=[Depends(verify_api_key)])
 def predict_consumption(req: ConsumptionPredictRequest) -> dict:
+    import numpy as np
+
     # Keep only realistic motorcycle consumption samples (12.5 - 100 km/L, >= 50m hop with valid rate)
     rows = [
         r for r in req.training_rows
@@ -139,6 +138,9 @@ def predict_consumption(req: ConsumptionPredictRequest) -> dict:
     train_rows = sensor_rows if len(sensor_rows) >= 10 else rows
 
     if len(train_rows) >= 10:
+        import pandas as pd
+        from sklearn.ensemble import RandomForestRegressor
+
         df = pd.DataFrame([r.model_dump() for r in train_rows])
         feature_cols = ["fuel_percentage", "distance_km", "average_speed_kmh", "stop_count"]
         X = df[feature_cols].values
@@ -224,6 +226,9 @@ def detect_anomaly(req: AnomalyDetectRequest) -> dict:
     ]
 
     if len(valid_history) >= 15:
+        import numpy as np
+        from sklearn.ensemble import IsolationForest
+
         X_hist = np.array([to_vec(s) for s in valid_history], dtype=float)
         clf = IsolationForest(
             n_estimators=100,
@@ -284,6 +289,8 @@ def detect_anomaly(req: AnomalyDetectRequest) -> dict:
     # Warmup fallback (< 15 historical segments)
     valid_rates = [s.consumption_pct_per_km for s in valid_history if s.consumption_pct_per_km > 0]
     if len(valid_rates) >= 5 and cur.consumption_pct_per_km > 0:
+        import numpy as np
+
         avg_rate = float(np.mean(valid_rates))
         dev_pct = ((cur.consumption_pct_per_km - avg_rate) / avg_rate) * 100.0
         if abs(dev_pct) >= 30.0:
@@ -313,33 +320,37 @@ def detect_anomaly(req: AnomalyDetectRequest) -> dict:
 # ------------------------------------------------------------
 # 3. ARIMA — Fuel Price Trend Prediction (Internet Data + Local History)
 # ------------------------------------------------------------
-_EXTERNAL_CACHE: dict[str, Tuple[float, object]] = {}
-_CACHE_TTL_SECONDS = 1800  # 30 minutes to avoid upstream rate limits on Yahoo / GlobalPetrolPrices
+_EXTERNAL_CACHE: dict[str, Tuple[float, object, float]] = {}
+_CACHE_TTL_SECONDS = 1800  # 30 minutes for successful fetches
+_NEG_CACHE_TTL_SECONDS = 300  # 5 minutes for failed fetches so retries don't stall
 
 
-def _cache_get(key: str):
+def _cache_get(key: str) -> Tuple[bool, object]:
     item = _EXTERNAL_CACHE.get(key)
-    if item and (time.time() - item[0]) < _CACHE_TTL_SECONDS:
-        return item[1]
-    return None
+    if item and (time.time() - item[0]) < item[2]:
+        return True, item[1]
+    return False, None
 
 
-def _cache_set(key: str, value: object) -> None:
-    _EXTERNAL_CACHE[key] = (time.time(), value)
+def _cache_set(key: str, value: object, ttl: float = _CACHE_TTL_SECONDS) -> None:
+    _EXTERNAL_CACHE[key] = (time.time(), value, ttl)
 
 
-def fetch_yahoo_weekly_close(symbol: str) -> Optional[pd.Series]:
-    """Fetch 1-year weekly close prices from Yahoo Finance chart endpoint (cached 30 min)."""
-    cached = _cache_get(f"yahoo:{symbol}")
-    if cached is not None:
+def fetch_yahoo_weekly_close(symbol: str) -> Optional[Any]:
+    """Fetch 1-year weekly close prices from Yahoo Finance chart endpoint (cached)."""
+    hit, cached = _cache_get(f"yahoo:{symbol}")
+    if hit:
         return cached
 
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1y&interval=1wk"
     headers = {"User-Agent": "iFuelMo-ML/1.0"}
     try:
-        res = requests.get(url, headers=headers, timeout=10)
+        res = requests.get(url, headers=headers, timeout=6)
         if res.status_code != 200:
+            _cache_set(f"yahoo:{symbol}", None, _NEG_CACHE_TTL_SECONDS)
             return None
+        import pandas as pd
+
         payload = res.json()
         result = payload["chart"]["result"][0]
         timestamps = result["timestamp"]
@@ -350,19 +361,24 @@ def fetch_yahoo_weekly_close(symbol: str) -> Optional[pd.Series]:
             if c is not None
         ]
         if len(pairs) < 12:
+            _cache_set(f"yahoo:{symbol}", None, _NEG_CACHE_TTL_SECONDS)
             return None
         idx, vals = zip(*pairs)
         s = pd.Series(vals, index=pd.DatetimeIndex(idx)).sort_index()
         s = s[~s.index.duplicated(keep="last")]
-        _cache_set(f"yahoo:{symbol}", s)
+        _cache_set(f"yahoo:{symbol}", s, _CACHE_TTL_SECONDS)
         return s
     except Exception as exc:
         logger.warning("Failed fetching %s: %s", symbol, exc)
+        _cache_set(f"yahoo:{symbol}", None, _NEG_CACHE_TTL_SECONDS)
         return None
 
 
-def fit_arima_pct_change(series: pd.Series) -> float:
+def fit_arima_pct_change(series: Any) -> float:
     """Fit ARIMA on log-returns (or price levels with drift fallback) and return next-step % change."""
+    import numpy as np
+    from statsmodels.tsa.arima.model import ARIMA
+
     clean = series.dropna().astype(float)
     clean = clean[clean > 0]
     if len(clean) < 10:
@@ -406,8 +422,13 @@ def next_tuesday_iso() -> str:
 
 @app.post("/predict/price-trend", dependencies=[Depends(verify_api_key)])
 def predict_price_trend(req: PriceForecastRequest) -> dict:
-    brent = fetch_yahoo_weekly_close("BZ=F")
-    usd_php = fetch_yahoo_weekly_close("PHP=X")
+    import pandas as pd
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_brent = pool.submit(fetch_yahoo_weekly_close, "BZ=F")
+        f_fx = pool.submit(fetch_yahoo_weekly_close, "PHP=X")
+        brent = f_brent.result()
+        usd_php = f_fx.result()
 
     source = "internet_brent_fx_arima"
     if brent is not None and usd_php is not None:
@@ -477,13 +498,13 @@ def predict_price_trend(req: PriceForecastRequest) -> dict:
 
 
 def fetch_globalpetrolprices_php(slug: str) -> Optional[float]:
-    """Fetch Philippines retail price in PHP/L from GlobalPetrolPrices public pages (cached 30 min)."""
+    """Fetch Philippines retail price in PHP/L from GlobalPetrolPrices public pages (cached)."""
     import html as html_mod
     import re
 
-    cached = _cache_get(f"gpp:{slug}")
-    if cached is not None:
-        return float(cached)
+    hit, cached = _cache_get(f"gpp:{slug}")
+    if hit:
+        return float(cached) if cached is not None else None
 
     url = f"https://www.globalpetrolprices.com/Philippines/{slug}/"
     headers = {
@@ -494,8 +515,9 @@ def fetch_globalpetrolprices_php(slug: str) -> Optional[float]:
         "Accept-Language": "en-US,en;q=0.9",
     }
     try:
-        resp = requests.get(url, headers=headers, timeout=10)
+        resp = requests.get(url, headers=headers, timeout=5)
         if resp.status_code != 200 or not resp.text:
+            _cache_set(f"gpp:{slug}", None, _NEG_CACHE_TTL_SECONDS)
             return None
         text = html_mod.unescape(resp.text)
         patterns = [
@@ -509,10 +531,12 @@ def fetch_globalpetrolprices_php(slug: str) -> Optional[float]:
                 val = float(m.group(1))
                 if 30.0 <= val <= 150.0:
                     rounded = round(val, 2)
-                    _cache_set(f"gpp:{slug}", rounded)
+                    _cache_set(f"gpp:{slug}", rounded, _CACHE_TTL_SECONDS)
                     return rounded
     except Exception:
+        _cache_set(f"gpp:{slug}", None, _NEG_CACHE_TTL_SECONDS)
         return None
+    _cache_set(f"gpp:{slug}", None, _NEG_CACHE_TTL_SECONDS)
     return None
 
 
@@ -523,12 +547,14 @@ def fetch_ph_market_prices(req: MarketPricesRequest) -> dict:
     Primary: GlobalPetrolPrices.com Philippines (Octane-95 gasoline, diesel, kerosene).
     Fallback: Yahoo Finance Brent Crude (BZ=F) & USD/PHP (PHP=X) weekly % delta applied to local Cebu averages.
     """
-    from datetime import datetime, timezone
-
     fetched_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    gpp_gas95 = fetch_globalpetrolprices_php("gasoline_prices")
-    gpp_diesel = fetch_globalpetrolprices_php("diesel_prices")
-    gpp_kero = fetch_globalpetrolprices_php("kerosene_prices")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_gas = pool.submit(fetch_globalpetrolprices_php, "gasoline_prices")
+        f_dsl = pool.submit(fetch_globalpetrolprices_php, "diesel_prices")
+        f_ker = pool.submit(fetch_globalpetrolprices_php, "kerosene_prices")
+        gpp_gas95 = f_gas.result()
+        gpp_diesel = f_dsl.result()
+        gpp_kero = f_ker.result()
 
     if gpp_gas95 is not None or gpp_diesel is not None or gpp_kero is not None:
         prices = {}
@@ -550,8 +576,11 @@ def fetch_ph_market_prices(req: MarketPricesRequest) -> dict:
 
     # Transparent fallback: Yahoo Finance BZ=F * PHP=X weekly delta over local Cebu DB averages
     local_avgs = req.local_averages or {}
-    brent = fetch_yahoo_weekly_close("BZ=F")
-    usdx = fetch_yahoo_weekly_close("PHP=X")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_brent = pool.submit(fetch_yahoo_weekly_close, "BZ=F")
+        f_fx = pool.submit(fetch_yahoo_weekly_close, "PHP=X")
+        brent = f_brent.result()
+        usdx = f_fx.result()
     pct_change = None
     if brent is not None and usdx is not None and len(brent) >= 4 and len(usdx) >= 4:
         common = brent.index.intersection(usdx.index)
