@@ -340,18 +340,19 @@ def _cache_set(key: str, value: object, ttl: float = _CACHE_TTL_SECONDS) -> None
     _EXTERNAL_CACHE[key] = (time.time(), value, ttl)
 
 
-def fetch_yahoo_weekly_close(symbol: str) -> Optional[Any]:
-    """Fetch 1-year weekly close prices from Yahoo Finance chart endpoint (cached)."""
-    hit, cached = _cache_get(f"yahoo:{symbol}")
+def fetch_yahoo_series(symbol: str, range_str: str = "3mo", interval: str = "1d") -> Optional[Any]:
+    """Fetch OHLC close prices from Yahoo Finance chart endpoint (cached)."""
+    cache_key = f"yahoo:{symbol}:{range_str}:{interval}"
+    hit, cached = _cache_get(cache_key)
     if hit:
         return cached
 
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1y&interval=1wk"
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range={range_str}&interval={interval}"
     headers = {"User-Agent": "iFuelMo-ML/1.0"}
     try:
         res = requests.get(url, headers=headers, timeout=6)
         if res.status_code != 200:
-            _cache_set(f"yahoo:{symbol}", None, _NEG_CACHE_TTL_SECONDS)
+            _cache_set(cache_key, None, _NEG_CACHE_TTL_SECONDS)
             return None
         import pandas as pd
 
@@ -364,18 +365,108 @@ def fetch_yahoo_weekly_close(symbol: str) -> Optional[Any]:
             for ts, c in zip(timestamps, closes)
             if c is not None
         ]
-        if len(pairs) < 12:
-            _cache_set(f"yahoo:{symbol}", None, _NEG_CACHE_TTL_SECONDS)
+        if len(pairs) < 10:
+            _cache_set(cache_key, None, _NEG_CACHE_TTL_SECONDS)
             return None
         idx, vals = zip(*pairs)
         s = pd.Series(vals, index=pd.DatetimeIndex(idx)).sort_index()
         s = s[~s.index.duplicated(keep="last")]
-        _cache_set(f"yahoo:{symbol}", s, _CACHE_TTL_SECONDS)
+        _cache_set(cache_key, s, _CACHE_TTL_SECONDS)
         return s
     except Exception as exc:
         logger.warning("Failed fetching %s: %s", symbol, exc)
-        _cache_set(f"yahoo:{symbol}", None, _NEG_CACHE_TTL_SECONDS)
+        _cache_set(cache_key, None, _NEG_CACHE_TTL_SECONDS)
         return None
+
+
+def fetch_yahoo_weekly_close(symbol: str) -> Optional[Any]:
+    """Compatibility wrapper for 1y weekly Yahoo Finance fetch."""
+    return fetch_yahoo_series(symbol, range_str="1y", interval="1wk")
+
+
+def forecast_series_next_steps(series: Any, steps: int = 5) -> Optional[list[float]]:
+    """Fit ARIMA(p, 1, q) on log-price levels to forecast the next trading steps."""
+    import warnings
+    import numpy as np
+    from statsmodels.tsa.arima.model import ARIMA
+
+    clean = series.dropna().astype(float)
+    clean = clean[clean > 0]
+    if len(clean) < 15 or steps <= 0:
+        return None
+
+    log_vals = np.log(clean.values)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for order in [(1, 1, 1), (1, 1, 0), (0, 1, 1)]:
+            try:
+                model = ARIMA(log_vals, order=order)
+                fitted = model.fit()
+                fc_log = fitted.forecast(steps=steps)
+                fc = np.exp(fc_log)
+                if np.all(np.isfinite(fc)) and np.all(fc > 0):
+                    return [float(x) for x in fc]
+            except Exception:
+                continue
+    return None
+
+
+def compute_weekly_arima_pct(series: Any) -> Tuple[float, str]:
+    """
+    Compute expected week-over-week % change aligned with Philippines Tuesday fuel cycles.
+    Groups daily trading bars into Mon-Fri MOPS-equivalent weeks, uses ARIMA(1,1,1) to
+    complete unfinished weekdays, and prevents long-run ARMA mean reversion from shrinking swings.
+    """
+    import numpy as np
+
+    clean = series.dropna().astype(float)
+    clean = clean[clean > 0].sort_index()
+    if len(clean) < 10:
+        return 0.0, "insufficient"
+
+    manila_wd = datetime.now(timezone(timedelta(hours=8))).weekday()  # Mon=0, Tue=1..Sun=6
+    iso = clean.index.isocalendar()
+    week_ids = list(zip(iso.year.astype(int), iso.week.astype(int)))
+    ordered_weeks: list[Tuple[int, int]] = []
+    for wk in week_ids:
+        if not ordered_weeks or ordered_weeks[-1] != wk:
+            ordered_weeks.append(wk)
+
+    if len(ordered_weeks) >= 2:
+        last_wk = ordered_weeks[-1]
+        prev_wk = ordered_weeks[-2]
+        last_vals = [float(v) for v, wk in zip(clean.values, week_ids) if wk == last_wk]
+        prev_vals = [float(v) for v, wk in zip(clean.values, week_ids) if wk == prev_wk]
+
+        if manila_wd in (5, 6, 0) and len(last_vals) <= 1 and len(ordered_weeks) >= 3:
+            target_wk = ordered_weeks[-2]
+            base_wk = ordered_weeks[-3]
+            curr_vals = [float(v) for v, wk in zip(clean.values, week_ids) if wk == target_wk]
+            prev_vals = [float(v) for v, wk in zip(clean.values, week_ids) if wk == base_wk]
+        else:
+            curr_vals = last_vals
+
+        if len(curr_vals) >= 1 and len(prev_vals) >= 3:
+            remaining = max(0, 5 - len(curr_vals))
+            if remaining > 0:
+                fc = forecast_series_next_steps(clean, steps=remaining)
+                projected_week = curr_vals + (fc if fc else [curr_vals[-1]] * remaining)
+                method = "mops_week_arima_111"
+            else:
+                projected_week = curr_vals
+                method = "mops_completed_week"
+            curr_avg = float(np.mean(projected_week))
+            prev_avg = float(np.mean(prev_vals))
+            if prev_avg > 0:
+                pct = (curr_avg - prev_avg) / prev_avg
+                return float(np.clip(pct, -0.22, 0.22)), method
+
+    fc = forecast_series_next_steps(clean, steps=5)
+    prev_5 = float(np.mean(clean.iloc[-10:-5])) if len(clean) >= 10 else float(np.mean(clean.iloc[-5:]))
+    curr_5 = float(np.mean(fc)) if fc else float(np.mean(clean.iloc[-5:]))
+    if prev_5 > 0:
+        return float(np.clip((curr_5 - prev_5) / prev_5, -0.22, 0.22)), "daily_arima_111"
+    return 0.0, "stable_fallback"
 
 
 def fit_arima_pct_change(series: Any) -> float:
@@ -388,7 +479,6 @@ def fit_arima_pct_change(series: Any) -> float:
     if len(clean) < 10:
         return 0.0
 
-    # Fit ARMA(p, 0, q) on log-returns so non-zero drift / momentum is captured cleanly
     log_returns = np.diff(np.log(clean.values))
     if len(log_returns) >= 10:
         for order in [(1, 0, 1), (1, 0, 0), (0, 0, 1)]:
@@ -398,7 +488,7 @@ def fit_arima_pct_change(series: Any) -> float:
                 next_log_ret = float(fitted.forecast(steps=1)[0])
                 if np.isfinite(next_log_ret):
                     pct = float(np.expm1(next_log_ret))
-                    return float(np.clip(pct, -0.08, 0.08))
+                    return float(np.clip(pct, -0.20, 0.20))
             except Exception:
                 continue
 
@@ -409,7 +499,7 @@ def fit_arima_pct_change(series: Any) -> float:
             next_val = float(fitted.forecast(steps=1)[0])
             last_val = float(clean.iloc[-1])
             if last_val > 0 and np.isfinite(next_val):
-                return float(np.clip((next_val - last_val) / last_val, -0.08, 0.08))
+                return float(np.clip((next_val - last_val) / last_val, -0.20, 0.20))
         except Exception:
             continue
     return 0.0
@@ -428,40 +518,72 @@ def next_tuesday_iso() -> str:
 def predict_price_trend(req: PriceForecastRequest) -> dict:
     import pandas as pd
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f_brent = pool.submit(fetch_yahoo_weekly_close, "BZ=F")
-        f_fx = pool.submit(fetch_yahoo_weekly_close, "PHP=X")
-        brent = f_brent.result()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_rb = pool.submit(fetch_yahoo_series, "RB=F", "3mo", "1d")
+        f_ho = pool.submit(fetch_yahoo_series, "HO=F", "3mo", "1d")
+        f_bz = pool.submit(fetch_yahoo_series, "BZ=F", "3mo", "1d")
+        f_fx = pool.submit(fetch_yahoo_series, "PHP=X", "3mo", "1d")
+        rbob = f_rb.result()
+        ulsd = f_ho.result()
+        brent = f_bz.result()
         usd_php = f_fx.result()
 
-    source = "internet_brent_fx_arima"
-    if brent is not None and usd_php is not None:
-        df = pd.concat({"brent": brent, "fx": usd_php}, axis=1).ffill().dropna()
-        if len(df) >= 12:
-            php_oil_index = df["brent"] * df["fx"]
-            pct_change = fit_arima_pct_change(php_oil_index)
-        else:
-            pct_change = fit_arima_pct_change(brent)
-            source = "internet_brent_arima"
-    elif brent is not None:
-        pct_change = fit_arima_pct_change(brent)
-        source = "internet_brent_arima"
-    elif len(req.local_history_prices) >= 10:
-        pct_change = fit_arima_pct_change(pd.Series(req.local_history_prices))
+    def build_php_series(commodity: Any) -> Optional[Any]:
+        if commodity is None:
+            return None
+        comm = commodity.sort_index()
+        if usd_php is not None:
+            fx = usd_php.sort_index().reindex(comm.index, method="ffill").bfill()
+            joined = (comm * fx).dropna().sort_index()
+            if len(joined) >= 12:
+                return joined
+        return comm
+
+    def normalized_blend_pct(primary: Any, secondary: Any, w_primary: float) -> Tuple[Optional[float], str]:
+        s1 = build_php_series(primary)
+        s2 = build_php_series(secondary)
+        if s1 is not None and s2 is not None:
+            s2_aligned = s2.reindex(s1.index, method="ffill").bfill()
+            df = pd.concat({"p": s1, "s": s2_aligned}, axis=1, sort=True).dropna().sort_index()
+            if len(df) >= 12 and float(df["p"].iloc[0]) > 0 and float(df["s"].iloc[0]) > 0:
+                idx = w_primary * (df["p"] / float(df["p"].iloc[0])) + (1.0 - w_primary) * (df["s"] / float(df["s"].iloc[0]))
+                pct, method = compute_weekly_arima_pct(idx)
+                return pct, method
+        if s1 is not None:
+            return compute_weekly_arima_pct(s1)
+        if s2 is not None:
+            return compute_weekly_arima_pct(s2)
+        return None, "unavailable"
+
+    local_pct: Optional[float] = None
+    if len(req.local_history_prices) >= 10:
+        local_pct = fit_arima_pct_change(pd.Series(req.local_history_prices))
+
+    # Fuel-specific market benchmarks + PH retail pass-through share (net of fixed excise tax & margin)
+    gas_pct, gas_method = normalized_blend_pct(rbob, brent, 0.55)
+    dsl_pct, dsl_method = normalized_blend_pct(ulsd, brent, 0.80)
+    kero_pct, kero_method = normalized_blend_pct(ulsd, brent, 0.80)
+
+    if gas_pct is not None and dsl_pct is not None:
+        source = "internet_refined_fx_mops_arima"
+    elif gas_pct is not None or brent is not None:
+        source = "internet_brent_fx_arima"
+    elif local_pct is not None:
         source = "local_history_arima"
     else:
-        pct_change = 0.0
         source = "insufficient_data_stable"
 
-    # If local station history is also provided, blend gently (70% market, 30% local)
-    if len(req.local_history_prices) >= 10 and source.startswith("internet"):
-        local_pct = fit_arima_pct_change(pd.Series(req.local_history_prices))
-        pct_change = 0.7 * pct_change + 0.3 * local_pct
+    if gas_pct is None:
+        gas_pct = local_pct if local_pct is not None else 0.0
+    if dsl_pct is None:
+        dsl_pct = local_pct if local_pct is not None else 0.0
+    if kero_pct is None:
+        kero_pct = local_pct if local_pct is not None else 0.0
 
     effective_date = next_tuesday_iso()
 
-    def build_group(group_key: str, base_price: float, sensitivity: float) -> dict:
-        raw_delta = base_price * pct_change * sensitivity
+    def build_group(group_key: str, base_price: float, raw_pct: float, passthrough: float) -> dict:
+        raw_delta = base_price * raw_pct * passthrough
         if abs(raw_delta) < 0.15:
             trend = "STABLE"
             amount = 0.0
@@ -481,21 +603,22 @@ def predict_price_trend(req: PriceForecastRequest) -> dict:
             "trend": trend,
             "amount": amount,
             "predicted_price": predicted_price,
+            "market_pct_change": round(raw_pct * 100.0, 3),
             "effective_date": effective_date,
             "is_active": 1,
         }
 
     forecasts = [
-        build_group("gasoline", req.gasoline_base_price, 1.00),
-        build_group("diesel", req.diesel_base_price, 0.95),
-        build_group("kerosene", req.kerosene_base_price, 0.90),
+        build_group("gasoline", req.gasoline_base_price, gas_pct, 0.55),
+        build_group("diesel", req.diesel_base_price, dsl_pct, 0.68),
+        build_group("kerosene", req.kerosene_base_price, kero_pct, 0.72),
     ]
 
     return {
         "success": True,
-        "algorithm": "ARIMA(1,1,1)",
+        "algorithm": f"ARIMA(1,1,1) ({gas_method})",
         "data_source": source,
-        "market_pct_change": round(pct_change * 100.0, 3),
+        "market_pct_change": round(((gas_pct + dsl_pct) / 2.0) * 100.0, 3),
         "effective_date": effective_date,
         "forecasts": forecasts,
     }
@@ -587,14 +710,15 @@ def fetch_ph_market_prices(req: MarketPricesRequest) -> dict:
         usdx = f_fx.result()
     pct_change = None
     if brent is not None and usdx is not None and len(brent) >= 4 and len(usdx) >= 4:
-        common = brent.index.intersection(usdx.index)
-        if len(common) >= 4:
-            brent_php = brent.loc[common] * usdx.loc[common]
+        b_sorted = brent.sort_index()
+        fx_aligned = usdx.sort_index().reindex(b_sorted.index, method="ffill").bfill()
+        brent_php = (b_sorted * fx_aligned).dropna().sort_index()
+        if len(brent_php) >= 4:
             pct_change = fit_arima_pct_change(brent_php)
         elif len(brent) >= 4:
-            pct_change = fit_arima_pct_change(brent)
+            pct_change = fit_arima_pct_change(b_sorted)
     elif brent is not None and len(brent) >= 4:
-        pct_change = fit_arima_pct_change(brent)
+        pct_change = fit_arima_pct_change(brent.sort_index())
 
     if pct_change is not None and local_avgs:
         prices = {}
