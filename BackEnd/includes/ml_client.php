@@ -220,18 +220,20 @@ function ml_user_avg_riding_speed_kmh(PDO $pdo, int $userId, int $deviceId): flo
 function ml_check_prediction_anomaly(PDO $pdo, int $userId, int $deviceId, int $predictionId, float $predictedRateLPerKm, float $tankLiters): array
 {
     $B_T = 10; $MIN_T = 3; $DEV = 25.0;
+    $minPctPerKm = (0.010 / max(1.0, $tankLiters)) * 100.0;
+    $maxPctPerKm = (0.080 / max(1.0, $tankLiters)) * 100.0;
 
     $baseStmt = $pdo->prepare("
         SELECT COUNT(*) AS n, COALESCE(AVG(consumption_pct_per_km), 0) AS avg_rate
         FROM (
             SELECT consumption_pct_per_km FROM trip_segments
             WHERE device_id = ?
-              AND consumption_pct_per_km IS NOT NULL
+              AND consumption_pct_per_km BETWEEN ? AND ?
               AND distance_km >= 0.010
             ORDER BY created_at DESC, id DESC LIMIT ?
         ) t
     ");
-    $baseStmt->execute([$deviceId, $B_T * 20]);
+    $baseStmt->execute([$deviceId, $minPctPerKm, $maxPctPerKm, $B_T * 20]);
     $base = $baseStmt->fetch(PDO::FETCH_ASSOC);
 
     $n = (int)($base['n'] ?? 0);
@@ -409,10 +411,139 @@ function ml_generate_and_save_prediction(PDO &$pdo, int $userId, array $device, 
 }
 
 /**
+ * Checks whether stored fuel_forecasts rows are missing or stale.
+ */
+function ml_price_forecast_status(PDO $pdo, int $maxAgeHours = 6): array
+{
+    $groups = ['gasoline', 'diesel', 'kerosene'];
+    $rows = [];
+    try {
+        $stmt = $pdo->query("
+            SELECT fuel_group, trend, effective_date, is_active, updated_at
+            FROM fuel_forecasts
+        ");
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $rows[strtolower((string)($r['fuel_group'] ?? ''))] = $r;
+        }
+    } catch (Throwable $e) {
+        return ['needs_refresh' => true, 'reason' => 'table_unavailable', 'latest_updated_at' => null];
+    }
+
+    $today = date('Y-m-d');
+    $staleCutoff = time() - (max(1, $maxAgeHours) * 3600);
+    $latestTs = null;
+    $latestUpdatedAt = null;
+    $needsRefresh = false;
+    $reason = 'fresh';
+
+    foreach ($groups as $g) {
+        if (empty($rows[$g])) {
+            $needsRefresh = true;
+            $reason = 'missing_group';
+            break;
+        }
+        $row = $rows[$g];
+        $ts = !empty($row['updated_at']) ? strtotime((string)$row['updated_at']) : false;
+        if ($ts !== false && ($latestTs === null || $ts > $latestTs)) {
+            $latestTs = $ts;
+            $latestUpdatedAt = (string)$row['updated_at'];
+        }
+        if ((int)($row['is_active'] ?? 0) !== 1) {
+            $needsRefresh = true;
+            $reason = 'inactive_group';
+        }
+        $eff = (string)($row['effective_date'] ?? '');
+        if ($eff !== '' && $eff < $today && ($ts === false || date('Y-m-d', $ts) < $today)) {
+            $needsRefresh = true;
+            $reason = 'expired_effective_date';
+        }
+    }
+
+    if (!$needsRefresh && ($latestTs === null || $latestTs < $staleCutoff)) {
+        $needsRefresh = true;
+        $reason = 'stale';
+    }
+
+    return [
+        'needs_refresh'     => $needsRefresh,
+        'reason'            => $reason,
+        'latest_updated_at' => $latestUpdatedAt,
+    ];
+}
+
+/**
+ * Ensures fuel_forecasts has fresh ARIMA results by automatically calling
+ * Render's /predict/price-trend endpoint whenever stored forecasts are missing or stale.
+ * Uses a short attempt cooldown in settings so temporary Render cold starts never stall requests repeatedly.
+ */
+function ml_ensure_fresh_price_forecast(
+    PDO &$pdo,
+    int $maxAgeHours = 6,
+    int $timeoutSec = 20,
+    ?int $updatedByUserId = null,
+    bool $respectCooldown = true
+): array {
+    $status = ml_price_forecast_status($pdo, $maxAgeHours);
+    if (empty($status['needs_refresh'])) {
+        return [
+            'auto_ran'          => false,
+            'success'           => true,
+            'needs_refresh'     => false,
+            'reason'            => 'fresh',
+            'latest_updated_at' => $status['latest_updated_at'],
+        ];
+    }
+
+    if (!ml_api_is_configured()) {
+        return [
+            'auto_ran'          => false,
+            'success'           => false,
+            'needs_refresh'     => true,
+            'reason'            => 'ml_not_configured',
+            'latest_updated_at' => $status['latest_updated_at'],
+        ];
+    }
+
+    if ($respectCooldown) {
+        try {
+            $lastAttempt = $pdo->query(
+                "SELECT value FROM settings WHERE key_name = 'arima_last_auto_attempt' LIMIT 1"
+            )->fetchColumn();
+            if ($lastAttempt !== false && (time() - (int)$lastAttempt) < 180) {
+                return [
+                    'auto_ran'          => false,
+                    'success'           => false,
+                    'needs_refresh'     => true,
+                    'reason'            => 'cooldown',
+                    'latest_updated_at' => $status['latest_updated_at'],
+                ];
+            }
+            $up = $pdo->prepare("
+                INSERT INTO settings (key_name, value) VALUES ('arima_last_auto_attempt', ?)
+                ON DUPLICATE KEY UPDATE value = VALUES(value)
+            ");
+            $up->execute([(string)time()]);
+        } catch (Throwable $ignore) {
+            // Proceed even if settings cooldown record is unavailable
+        }
+    }
+
+    $run = ml_run_and_save_price_forecast($pdo, $updatedByUserId, $timeoutSec);
+    return [
+        'auto_ran'          => true,
+        'success'           => !empty($run['success']),
+        'needs_refresh'     => empty($run['success']),
+        'reason'            => !empty($run['success']) ? 'auto_updated' : 'ml_error',
+        'message'           => $run['message'] ?? '',
+        'latest_updated_at' => !empty($run['success']) ? date('Y-m-d H:i:s') : $status['latest_updated_at'],
+    ];
+}
+
+/**
  * Fetches baseline station prices & history, runs ARIMA on Render,
  * and saves the resulting forecasts into fuel_forecasts + fuel_price_trends.
  */
-function ml_run_and_save_price_forecast(PDO &$pdo, ?int $updatedByUserId = null): array
+function ml_run_and_save_price_forecast(PDO &$pdo, ?int $updatedByUserId = null, int $timeoutSec = 45): array
 {
     if (!ml_api_is_configured()) {
         return ['success' => false, 'status' => 503, 'message' => 'ML_API_URL is not configured yet in config.php.'];
@@ -471,7 +602,7 @@ function ml_run_and_save_price_forecast(PDO &$pdo, ?int $updatedByUserId = null)
         'diesel_base_price'    => round($dieselBase, 2),
         'kerosene_base_price'  => round($keroBase, 2),
         'local_history_prices' => $localPrices,
-    ], 45, $err);
+    ], max(5, $timeoutSec), $err);
     db_ensure_alive($pdo);
 
     if (!$mlRes || empty($mlRes['success']) || empty($mlRes['forecasts'])) {

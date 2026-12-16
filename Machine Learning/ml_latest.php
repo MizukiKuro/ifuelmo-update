@@ -62,9 +62,7 @@ try {
         || (stripos($modelName, 'Baseline') !== false)
         || (stripos($modelName, 'Warmup') !== false);
 
-    $confidenceNote = $lowConfidence
-        ? "Insufficient real riding data ({$realSamples}/10 consumption readings). Estimated range uses baseline/warmup and may be slightly high or off until more real trips are recorded."
-        : null;
+    $confidenceNote = null;
 
     echo json_encode([
         'available'                  => true,

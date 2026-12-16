@@ -85,7 +85,7 @@
             text = customText;
         } else if (gpsErrorMsg) {
             color = '#ef4444'; border = 'rgba(239,68,68,0.4)'; bg = 'rgba(239,68,68,0.1)';
-            text = '⚠ GPS blocked/timeout: ' + gpsErrorMsg + ' (Turn ON Phone Location & Precise Permission on HTTPS)';
+            text = 'GPS blocked/timeout: ' + gpsErrorMsg + ' (Turn ON Phone Location & Precise Permission on HTTPS)';
         } else if (!iotOnline) {
             color = '#eab308'; border = 'rgba(234,179,8,0.4)'; bg = 'rgba(234,179,8,0.1)';
             text = '⏸ Trip Recording: Paused — ESP32 is offline.';
@@ -230,7 +230,7 @@
             });
             if (res.status === 401) {
                 stopTracking();
-                updateRecorderStatus('⚠ Session ended — please log in again to record trips.');
+                updateRecorderStatus('Session ended — please log in again to record trips.');
                 return;
             }
             const data = await res.json();

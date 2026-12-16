@@ -27,6 +27,10 @@ if (empty($_SESSION['device_csrf']) || !hash_equals($_SESSION['device_csrf'], $t
 
 $userId    = (int)$_SESSION['user_id'];
 $threshold = filter_input(INPUT_POST, 'alert_threshold_pct', FILTER_VALIDATE_FLOAT);
+$alertMode = strtolower(trim((string)($_POST['alert_mode'] ?? 'hybrid')));
+if (!in_array($alertMode, ['hybrid', 'auto', 'manual'], true)) {
+    $alertMode = 'hybrid';
+}
 
 if ($threshold === null || $threshold === false || $threshold < 0 || $threshold > 100) {
     echo json_encode(['success' => false, 'message' => 'Threshold must be between 0 and 100.']);
@@ -47,10 +51,27 @@ try {
         exit;
     }
 
+    $roundedThreshold = round($threshold, 2);
     $upd = $pdo->prepare("UPDATE devices SET alert_threshold_pct = ? WHERE id = ?");
-    $upd->execute([round($threshold, 2), (int)$device['id']]);
+    $upd->execute([$roundedThreshold, (int)$device['id']]);
 
-    echo json_encode(['success' => true, 'message' => 'Alert threshold saved.']);
+    try {
+        $modeKey = 'alert_mode_u' . $userId;
+        $modeStmt = $pdo->prepare("
+            INSERT INTO settings (key_name, value) VALUES (?, ?)
+            ON DUPLICATE KEY UPDATE value = VALUES(value)
+        ");
+        $modeStmt->execute([$modeKey, $alertMode]);
+    } catch (Throwable $modeErr) {
+        error_log('save_threshold mode error: ' . $modeErr->getMessage());
+    }
+
+    echo json_encode([
+        'success'             => true,
+        'alert_threshold_pct' => $roundedThreshold,
+        'alert_mode'          => $alertMode,
+        'message'             => 'Alert threshold settings saved.',
+    ]);
 
 } catch (Throwable $e) {
     error_log('save_threshold.php: ' . $e->getMessage());

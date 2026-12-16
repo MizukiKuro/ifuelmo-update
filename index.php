@@ -233,20 +233,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// ---------- Load paired device ----------
+// ---------- Load paired device & user alert preferences ----------
 $device = null;
+$userAlertThreshold = 25.0;
+$userAlertMode = 'hybrid';
 if ($isLoggedIn) {
     try {
         $stmt = $pdo->prepare("
-            SELECT id, device_id, status, registered_at
+            SELECT id, device_id, status, registered_at,
+                   COALESCE(alert_threshold_pct, 25.00) AS alert_threshold_pct
             FROM devices
             WHERE owner_id = :uid AND status = 'registered'
             LIMIT 1
         ");
         $stmt->execute([':uid' => $_SESSION['user_id']]);
         $device = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        if ($device) {
+            $userAlertThreshold = (float)$device['alert_threshold_pct'];
+        }
     } catch (PDOException $e) {
         $device = null;
+    }
+    try {
+        $modeRow = db_setting($pdo, 'alert_mode_u' . (int)$_SESSION['user_id'], 'hybrid');
+        if (in_array($modeRow, ['hybrid', 'auto', 'manual'], true)) {
+            $userAlertMode = $modeRow;
+        }
+    } catch (Throwable $ignore) {
+        $userAlertMode = 'hybrid';
     }
 }
 
@@ -266,31 +280,10 @@ $activeTankLiters = $motorcycle ? (float) $motorcycle['tankCapacity'] : (float) 
 
 // ---------- Consumption history ----------
 $consumptionHistory = [];
-$dbTripStats = ['total_rows' => 0, 'valid_rows' => 0, 'last' => null];
 if ($isLoggedIn && $device) {
     try {
         ensure_trip_segments_integrity($pdo);
         $devicePk = (int) $device['id'];
-        $cntStmt = $pdo->prepare("
-            SELECT COUNT(*) AS total_rows,
-                   COALESCE(SUM(CASE WHEN distance_km >= 0.010 THEN 1 ELSE 0 END), 0) AS valid_rows
-            FROM trip_segments
-            WHERE device_id = ?
-        ");
-        $cntStmt->execute([$devicePk]);
-        $cntRow = $cntStmt->fetch(PDO::FETCH_ASSOC);
-        if ($cntRow) {
-            $dbTripStats['total_rows'] = (int) $cntRow['total_rows'];
-            $dbTripStats['valid_rows'] = (int) $cntRow['valid_rows'];
-        }
-        $lastDbStmt = $pdo->prepare("
-            SELECT id, created_at, fuel_percentage, distance_km
-            FROM trip_segments
-            WHERE device_id = ?
-            ORDER BY created_at DESC, id DESC LIMIT 1
-        ");
-        $lastDbStmt->execute([$devicePk]);
-        $dbTripStats['last'] = $lastDbStmt->fetch(PDO::FETCH_ASSOC) ?: null;
 
         $rawStmt = $pdo->prepare("
             SELECT id, created_at, fuel_percentage, distance_km, consumption_pct_per_km
@@ -394,6 +387,9 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <title>iFuelMo</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="assets/css/style.css?v=<?= @filemtime(__DIR__ . '/FrontEnd/assets/css/style.css') ?: 1 ?>">
@@ -431,7 +427,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                 <img src="assets/imgs/iFuelMo_logo.png" alt="Logo" class="login-logo-img"
                     onerror="this.src='https://via.placeholder.com/48x48/22c55e/000000?text=iF'">
                 <div class="login-brand-text">
-                    <h2>IFUEL-MO</h2><span>SMART REFUELING COMPANION</span>
+                    <h2>IFUEL-MO</h2><span>Know your fuel. Find the cheapest pump on your route.</span>
                 </div>
             </div>
             <form id="loginForm">
@@ -452,7 +448,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                             id="loginEyeIcon"></i></button>
                 </div>
                 <div id="loginError" class="error-msg"></div>
-                <button type="submit" class="btn-cyan">LOG IN</button>
+                <button type="submit" class="btn-cyan">Log in</button>
 
                 <div style="text-align:center; margin-top:15px;">
                     <span id="gotoForgotPassword"
@@ -471,7 +467,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                 <img src="assets/imgs/iFuelMo_logo.png" alt="Logo" class="login-logo-img"
                     onerror="this.src='https://via.placeholder.com/48x48/22c55e/000000?text=iF'">
                 <div class="login-brand-text">
-                    <h2>CREATE ACCOUNT</h2><span>JOIN IFUEL-MO TODAY</span>
+                    <h2>Create account</h2><span>Track fuel &amp; find stations</span>
                 </div>
             </div>
             <form id="registerForm">
@@ -496,7 +492,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                             class="fa-regular fa-eye" id="regConfirmEyeIcon"></i></button>
                 </div>
                 <div id="registerError" class="error-msg"></div>
-                <button type="submit" class="btn-cyan">REGISTER</button>
+                <button type="submit" class="btn-cyan">Create account</button>
             </form>
             <div class="auth-switch">Already have an account? <span id="gotoLogin">Login</span></div>
         </div>
@@ -510,7 +506,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                 <div class="brand-logo">
                     <img src="assets/imgs/iFuelMo_logo.png" alt="Logo" onerror="this.style.display='none'">
                     <div class="brand-text">
-                        <h2>IFUEL-MO</h2><span>SMART REFUELING COMPANION</span>
+                        <h2>IFUEL-MO</h2><span>Fuel &amp; route monitor</span>
                     </div>
                 </div>
             </div>
@@ -531,7 +527,6 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                     Trends</button>
                 <button class="menu-item" data-target="myRequestsPage"><i class="fa-solid fa-tags"></i> My Price
                     Requests</button>
-                <button class="menu-item" data-target="profilePage"><i class="fa-solid fa-user"></i> My Profile</button>
                 <button class="menu-item" data-target="settingsPage"><i class="fa-solid fa-gear"></i> Settings</button>
             </nav>
         </div>
@@ -610,15 +605,26 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                             style="color:#3b82f6; text-decoration:none; font-weight:600; white-space:nowrap;">History</a>
                     </div>
                     <div id="dashMlNotice" class="hidden"
-                        style="margin-top:10px; padding:8px 10px; border-radius:8px; background:rgba(234,179,8,0.12); border:1px solid rgba(234,179,8,0.35); color:#fde047; font-size:11px; line-height:1.4;">
+                        style="margin-top:10px; padding:8px 10px; border-radius:8px; background:rgba(234,179,8,0.12); border:1px solid rgba(234,179,8,0.35); color:#fde047; font-size:11px; line-height:1.4; align-items:center; justify-content:space-between; gap:10px;">
+                        <span id="dashMlNoticeText" style="flex:1;"></span>
+                        <button type="button" id="hideDashMlNoticeBtn" class="dash-notice-hide-btn" title="Hide notice">Hide</button>
                     </div>
                 </div>
 
-                <button type="button" onclick="document.getElementById('planTripModal').classList.remove('hidden')"
-                    style="display:flex; align-items:center; justify-content:center; gap:10px; width:calc(100% - 30px); margin:16px 15px; padding:18px 24px; border-radius:14px; border:1px solid #3b82f6; background:transparent; color:#3b82f6; font-size:16px; font-weight:700; cursor:pointer;">
-                    <i class="fa-solid fa-route"></i>
-                    <span>Plan a Trip</span>
-                </button>
+                <div class="dash-quick-actions">
+                    <button type="button" class="dash-action-btn live"
+                        onclick="window.navigateToPage ? window.navigateToPage('ifuelmoNavPage') : document.querySelector('.menu-item[data-target=\'ifuelmoNavPage\']')?.click()"
+                        style="flex-direction:row; align-items:center; justify-content:space-between; padding:16px 18px;">
+                        <div style="display:flex; align-items:center; gap:12px;">
+                            <span class="dash-action-icon"><i class="fa-solid fa-location-arrow"></i></span>
+                            <div>
+                                <div class="dash-action-title">iFuelMo Live</div>
+                                <div class="dash-action-sub">Open live navigation, fuel status &amp; nearby stations</div>
+                            </div>
+                        </div>
+                        <span class="nav-live-pill">LIVE</span>
+                    </button>
+                </div>
             </div>
         </div>
 
@@ -650,38 +656,6 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                     </div>
                     <div id="tripRecorderStatus" style="font-size:12px; margin-bottom:10px; color:#8b92a5;">Checking GPS
                         &amp; ESP32 status…</div>
-
-                    <?php if ($device): ?>
-                        <div
-                            style="background:rgba(15,25,34,0.65); border:1px solid var(--border-light); border-radius:8px; padding:10px 12px; margin-bottom:12px; font-size:12px;">
-                            <div id="dbSyncSummary" style="color:#c9d1dc; line-height:1.5;">
-                                <strong>DB (`trip_segments`):</strong>
-                                <?= (int) $dbTripStats['total_rows'] ?> total row(s) · <?= (int) $dbTripStats['valid_rows'] ?>
-                                trip point(s) (&ge; 0.01 km)
-                                <?php if (!empty($dbTripStats['last'])):
-                                    $lr = $dbTripStats['last']; ?>
-                                    <br><span style="color:#8b92a5;">Last saved (#<?= (int) $lr['id'] ?>):
-                                        <?= htmlspecialchars(date('M j, H:i:s', strtotime($lr['created_at']))) ?> · Fuel
-                                        <?= number_format((float) $lr['fuel_percentage'], 1) ?>% · Dist
-                                        <?= $lr['distance_km'] !== null ? number_format((float) $lr['distance_km'], 3) . ' km' : 'anchor' ?></span>
-                                <?php else: ?>
-                                    <br><span style="color:#8b92a5;">Last saved: None recorded yet for this device.</span>
-                                <?php endif; ?>
-                            </div>
-                            <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
-                                <button type="button" onclick="window.checkDbTripStatus()"
-                                    style="background:transparent; border:1px solid #3b82f6; color:#60a5fa; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer;">
-                                    <i class="fa-solid fa-database"></i> Check Live DB
-                                </button>
-                                <button type="button" id="testGpsSaveBtn" onclick="window.testSaveGpsPointNow()"
-                                    style="background:transparent; border:1px solid #22c55e; color:#22c55e; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer;">
-                                    <i class="fa-solid fa-location-arrow"></i> Test GPS Save Now
-                                </button>
-                            </div>
-                            <div id="dbTestOutput" style="display:none; margin-top:6px; font-size:11px; line-height:1.4;">
-                            </div>
-                        </div>
-                    <?php endif; ?>
 
                     <?php if (empty($consumptionHistory)): ?>
                         <p style="padding:20px;color:#8b92a5;text-align:center;">No trip history yet. Turn on your ESP32
@@ -848,9 +822,17 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                         <option value="all">Show All</option>
                     </select>
                 </div>
-                <button id="scanNearestBtn" class="btn-primary-green" style="width:100%; margin-bottom:16px;">
-                    <i class="fa-solid fa-satellite-dish"></i> Scan Nearest
-                </button>
+                <div class="map-action-row" style="display:flex; gap:10px; margin-bottom:16px;">
+                    <button id="scanNearestBtn" class="btn-primary-green" style="flex:1; width:auto;">
+                        <i class="fa-solid fa-satellite-dish"></i> Scan Nearest
+                    </button>
+                    <button type="button" id="openPlanTripFromFinderBtn" class="dash-action-btn trip"
+                        onclick="document.getElementById('planTripModal').classList.remove('hidden')"
+                        style="flex:1; flex-direction:row; align-items:center; justify-content:center; padding:12px 14px; gap:8px;">
+                        <i class="fa-solid fa-route" style="color:#60a5fa;"></i>
+                        <span style="font-weight:700; font-size:14px;">Plan a Trip</span>
+                    </button>
+                </div>
                 <div class="filter-row">
                     <input type="text" id="stationSearch" class="filter-select" placeholder="Search station name..."
                         style="flex: 1 1 100%;">
@@ -913,6 +895,13 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                             <span id="navSegmentsChip" class="ifuelmo-seg-chip">0 seg</span>
                         </div>
                     </div>
+                </div>
+
+                <div class="ifuelmo-hud-toggle-row">
+                    <button type="button" id="navToggleDetailsBtn" class="ifuelmo-hud-toggle-btn"
+                        title="Hide ESP32 status &amp; recommended station">
+                        <i class="fa-solid fa-eye-slash"></i> Hide Status &amp; Pick
+                    </button>
                 </div>
 
                 <div class="ifuelmo-hud-telemetry-strip">
@@ -1007,102 +996,91 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
             </div>
         </div>
 
-<!-- PROFILE -->
-<div id="profilePage" class="page">
-    <div class="page-content">
-        <h1 class="greeting">My Profile</h1>
-        <p class="subtext">Manage your account information</p>
-
-        <!-- ACCOUNT INFO -->
-        <div class="main-card">
-            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0;">
-                <h3 class="card-title">Account Info</h3>
-                <button type="button" id="editAccountBtn" class="btn-edit-profile">
-                    <i class="fa-solid fa-pen"></i> Edit
-                </button>
-            </div>
-
-<!-- Read-only view -->
-<div id="accountInfoView" class="profile-view" style="margin-top:14px;">
-    <div class="profile-row">
-        <span class="profile-label">Full Name</span>
-        <span class="profile-value" id="viewProfileName">
-            <?= htmlspecialchars($_SESSION['user_name'] ?? '—') ?>
-        </span>
-    </div>
-    <div class="profile-row">
-        <span class="profile-label">Email</span>
-        <span class="profile-value" id="viewProfileEmail">
-            <?= htmlspecialchars($_SESSION['user_email'] ?? '—') ?>
-        </span>
-    </div>
-</div>
-
-            <!-- Editable form (hidden by default) -->
-            <form id="profileInfoForm" class="form-grid hidden" style="margin-top:14px;">
-                <div><label>Full Name</label>
-                    <input type="text" id="profileName" name="name" maxlength="100" required>
-                </div>
-                <div><label>Email</label>
-                    <input type="email" id="profileEmail" name="email" required>
-                </div>
-
-                <div id="emailAuthDiv" class="hidden"
-                    style="margin-top:10px; background:rgba(239,68,68,0.1); padding:10px; border-radius:8px; border:1px solid #ef4444;">
-                    <label style="color:#ef4444; font-size:12px;">Confirm Password to change email</label>
-                    <input type="password" id="profilePasswordAuth" name="password"
-                        placeholder="Enter current password">
-                </div>
-
-                <div class="form-actions">
-                    <button type="button" id="cancelAccountEditBtn" class="btn-cancel-profile">Cancel</button>
-                    <button type="submit" class="btn-primary-green">Save Changes</button>
-                </div>
-            </form>
-        </div>
-
-        <!-- CHANGE PASSWORD -->
-        <div class="main-card">
-            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0;">
-                <h3 class="card-title">Change Password</h3>
-                <button type="button" id="editPasswordBtn" class="btn-edit-profile">
-                    <i class="fa-solid fa-pen"></i> Edit
-                </button>
-            </div>
-
-            <!-- Read-only view -->
-            <div id="passwordView" class="profile-view" style="margin-top:14px;">
-                <div class="profile-row">
-                    <span class="profile-label">Password</span>
-                    <span class="profile-value">••••••••</span>
-                </div>
-                <p class="subtext-sm" style="margin-top:8px;">Click Edit to change your password.</p>
-            </div>
-
-            <!-- Editable form (hidden by default) -->
-            <form id="profilePasswordForm" class="form-grid hidden" style="margin-top:14px;">
-                <div><label>Current Password</label>
-                    <input type="password" id="currentPassword" name="current_password" required>
-                </div>
-                <div><label>New Password</label>
-                    <input type="password" id="newPassword" name="new_password" minlength="6" required>
-                </div>
-                <div><label>Confirm New Password</label>
-                    <input type="password" id="confirmNewPassword" name="confirm_password" minlength="6" required>
-                </div>
-                <div class="form-actions">
-                    <button type="button" id="cancelPasswordEditBtn" class="btn-cancel-profile">Cancel</button>
-                    <button type="submit" class="btn-primary-green">Update Password</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-        <!-- SETTINGS -->
+        <!-- SETTINGS (INCLUDES PROFILE MANAGEMENT) -->
         <div id="settingsPage" class="page">
             <div class="page-content">
                 <h1 class="greeting">Settings</h1>
+                <p class="subtext">Manage your profile, motorcycle, device, and fuel alert preferences</p>
+
+                <!-- PROFILE: ACCOUNT INFO -->
+                <div class="main-card" style="margin-bottom:16px;">
+                    <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0;">
+                        <h3 class="card-title">Account Info</h3>
+                        <button type="button" id="editAccountBtn" class="btn-edit-profile">
+                            <i class="fa-solid fa-pen"></i> Edit
+                        </button>
+                    </div>
+
+                    <div id="accountInfoView" class="profile-view" style="margin-top:14px;">
+                        <div class="profile-row">
+                            <span class="profile-label">Full Name</span>
+                            <span class="profile-value" id="viewProfileName">
+                                <?= htmlspecialchars($_SESSION['user_name'] ?? '—') ?>
+                            </span>
+                        </div>
+                        <div class="profile-row">
+                            <span class="profile-label">Email</span>
+                            <span class="profile-value" id="viewProfileEmail">
+                                <?= htmlspecialchars($_SESSION['user_email'] ?? '—') ?>
+                            </span>
+                        </div>
+                    </div>
+
+                    <form id="profileInfoForm" class="form-grid hidden" style="margin-top:14px;">
+                        <div><label>Full Name</label>
+                            <input type="text" id="profileName" name="name" maxlength="100" required>
+                        </div>
+                        <div><label>Email</label>
+                            <input type="email" id="profileEmail" name="email" required>
+                        </div>
+
+                        <div id="emailAuthDiv" class="hidden"
+                            style="margin-top:10px; background:rgba(239,68,68,0.1); padding:10px; border-radius:8px; border:1px solid #ef4444;">
+                            <label style="color:#ef4444; font-size:12px;">Confirm Password to change email</label>
+                            <input type="password" id="profilePasswordAuth" name="password"
+                                placeholder="Enter current password">
+                        </div>
+
+                        <div class="form-actions">
+                            <button type="button" id="cancelAccountEditBtn" class="btn-cancel-profile">Cancel</button>
+                            <button type="submit" class="btn-primary-green">Save Changes</button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- PROFILE: CHANGE PASSWORD -->
+                <div class="main-card" style="margin-bottom:16px;">
+                    <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0;">
+                        <h3 class="card-title">Change Password</h3>
+                        <button type="button" id="editPasswordBtn" class="btn-edit-profile">
+                            <i class="fa-solid fa-pen"></i> Edit
+                        </button>
+                    </div>
+
+                    <div id="passwordView" class="profile-view" style="margin-top:14px;">
+                        <div class="profile-row">
+                            <span class="profile-label">Password</span>
+                            <span class="profile-value">••••••••</span>
+                        </div>
+                        <p class="subtext-sm" style="margin-top:8px;">Click Edit to change your password.</p>
+                    </div>
+
+                    <form id="profilePasswordForm" class="form-grid hidden" style="margin-top:14px;">
+                        <div><label>Current Password</label>
+                            <input type="password" id="currentPassword" name="current_password" required>
+                        </div>
+                        <div><label>New Password</label>
+                            <input type="password" id="newPassword" name="new_password" minlength="6" required>
+                        </div>
+                        <div><label>Confirm New Password</label>
+                            <input type="password" id="confirmNewPassword" name="confirm_password" minlength="6" required>
+                        </div>
+                        <div class="form-actions">
+                            <button type="button" id="cancelPasswordEditBtn" class="btn-cancel-profile">Cancel</button>
+                            <button type="submit" class="btn-primary-green">Update Password</button>
+                        </div>
+                    </form>
+                </div>
 
                 <!-- MOTORCYCLE REGISTRATION -->
                 <div class="main-card settings-card" style="margin-bottom:16px;">
@@ -1233,8 +1211,76 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                     <?php endif; ?>
                 </div>
 
+                <!-- LOW FUEL ALERT THRESHOLD MANAGEMENT (HYBRID: AUTOMATIC + MANUAL) -->
+                <div class="main-card settings-card" style="margin-top:16px;">
+                    <div class="settings-item" style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:12px;">
+                        <div>
+                            <h4>Low Fuel Alert Threshold</h4>
+                            <p style="color:var(--text-muted); font-size:12px; margin-top:2px;">
+                                Combine automatic ML riding-time alerts with your own custom tank percentage threshold.
+                            </p>
+                        </div>
+                        <span id="alertModeBadge" style="font-size:11px; font-weight:700; padding:4px 9px; border-radius:999px; background:rgba(34,197,94,0.15); color:#22c55e; white-space:nowrap;">
+                            <?= $userAlertMode === 'auto' ? 'Automatic' : ($userAlertMode === 'manual' ? 'Manual' : 'Hybrid') ?>
+                        </span>
+                    </div>
+
+                    <form id="alertThresholdForm" style="display:flex; flex-direction:column; gap:12px;">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['device_csrf']) ?>">
+
+                        <div>
+                            <label for="alertModeSelect" style="display:block; font-size:12px; color:var(--text-secondary); margin-bottom:5px;">Alert Mode</label>
+                            <select id="alertModeSelect" name="alert_mode"
+                                style="width:100%; padding:11px 12px; border-radius:8px; border:1px solid var(--border-light); background:var(--bg-input); color:#fff; font-size:13px;">
+                                <option value="hybrid" <?= $userAlertMode === 'hybrid' ? 'selected' : '' ?>>Hybrid (Automatic Smart ML + Manual % — recommended)</option>
+                                <option value="auto" <?= $userAlertMode === 'auto' ? 'selected' : '' ?>>Automatic Only (Smart ML &amp; Speed ~20m reserve)</option>
+                                <option value="manual" <?= $userAlertMode === 'manual' ? 'selected' : '' ?>>Manual Only (Custom fuel percentage threshold)</option>
+                            </select>
+                            <p id="alertModeHint" style="font-size:11px; color:var(--text-muted); margin-top:5px; line-height:1.4;"></p>
+                        </div>
+
+                        <div id="manualThresholdControls" style="padding:12px; border-radius:10px; background:rgba(148,163,184,0.06); border:1px solid var(--border-light);">
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+                                <label for="alertThresholdInput" style="font-size:12px; color:var(--text-secondary); font-weight:600;">Manual Alert Level (%)</label>
+                                <span id="thresholdLitersPreview" style="font-size:12px; color:#22c55e; font-weight:700;"></span>
+                            </div>
+
+                            <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
+                                <input type="range" id="alertThresholdRange" min="0" max="80" step="1"
+                                    value="<?= (int)min(80, max(0, round($userAlertThreshold))) ?>"
+                                    style="flex:1; accent-color:#22c55e; cursor:pointer;">
+                                <div style="display:flex; align-items:center; gap:4px;">
+                                    <input type="number" id="alertThresholdInput" name="alert_threshold_pct" min="0" max="100" step="1"
+                                        value="<?= (int)round($userAlertThreshold) ?>"
+                                        style="width:66px; padding:8px; border-radius:8px; border:1px solid var(--border-light); background:var(--bg-input); color:#fff; text-align:center; font-weight:700;">
+                                    <span style="font-size:13px; color:var(--text-muted);">%</span>
+                                </div>
+                            </div>
+
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <button type="button" class="btn-ghost threshold-preset-btn" data-val="15" style="padding:5px 10px; font-size:11px;">15%</button>
+                                <button type="button" class="btn-ghost threshold-preset-btn" data-val="20" style="padding:5px 10px; font-size:11px;">20%</button>
+                                <button type="button" class="btn-ghost threshold-preset-btn" data-val="25" style="padding:5px 10px; font-size:11px;">25%</button>
+                                <button type="button" class="btn-ghost threshold-preset-btn" data-val="30" style="padding:5px 10px; font-size:11px;">30%</button>
+                                <button type="button" class="btn-ghost threshold-preset-btn" data-val="40" style="padding:5px 10px; font-size:11px;">40%</button>
+                            </div>
+                        </div>
+
+                        <?php if ($device): ?>
+                            <button type="submit" id="saveThresholdBtn" class="btn-primary-green">
+                                <i class="fa-solid fa-bell"></i> Save Alert Settings
+                            </button>
+                        <?php else: ?>
+                            <button type="button" class="btn-ghost" disabled style="opacity:0.6; cursor:not-allowed;">
+                                Pair a device above to save alert settings
+                            </button>
+                        <?php endif; ?>
+                        <div id="alertThresholdMsg" style="font-size:12px; text-align:center;"></div>
+                    </form>
+                </div>
+
                 <a href="?logout=1" class="btn-danger-outline"
-                    style="margin-top:20px; text-align:center; display:block; text-decoration:none;">Logout</a>
+                    style="margin:20px 0 16px; text-align:center; display:block; text-decoration:none;">Logout</a>
             </div>
         </div>
 
@@ -1444,10 +1490,10 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                     <span style="font-size:11px; color:var(--text-muted);">Route station corridor:</span>
                     <select id="tripCorridorKm"
                         style="background:var(--bg-input); color:#fff; border:1px solid var(--border-light); border-radius:6px; padding:5px 8px; font-size:12px;">
-                        <option value="0.5">Within 500 m</option>
-                        <option value="1.0" selected>Within 1 km</option>
-                        <option value="2.0">Within 2 km</option>
-                        <option value="3.0">Within 3 km</option>
+                        <option value="0.1">Within 100 m (Strictly on road)</option>
+                        <option value="0.2" selected>Within 200 m (On planned route)</option>
+                        <option value="0.35">Within 350 m (Same corridor)</option>
+                        <option value="0.5">Within 500 m (Short detour)</option>
                     </select>
                 </div>
                 <div id="tripSearchSuggestions" class="hidden"
@@ -1552,6 +1598,8 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
     <script>
         window.CSRF_USER = <?= json_encode(csrf_token('user')) ?>;
         window.IFUELMO_TANK_LITERS = <?= json_encode($activeTankLiters) ?>;
+        window.IFUELMO_ALERT_THRESHOLD = <?= json_encode($userAlertThreshold) ?>;
+        window.IFUELMO_ALERT_MODE = <?= json_encode($userAlertMode) ?>;
         window.IFUELMO_ML_HEALTH_URL = <?= json_encode((defined('ML_API_URL') && trim((string)ML_API_URL) !== '') ? rtrim(trim((string)ML_API_URL), '/') . '/health' : '') ?>;
         if (window.IFUELMO_ML_HEALTH_URL && document.body.classList.contains('logged-in')) {
             fetch(window.IFUELMO_ML_HEALTH_URL, { mode: 'no-cors', cache: 'no-store' }).catch(() => {});
@@ -1620,9 +1668,12 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                 } catch (e) { }
             }
 
-            document.querySelectorAll('.menu-item[data-target="profilePage"]').forEach(btn => {
+            document.querySelectorAll('.menu-item[data-target="settingsPage"]').forEach(btn => {
                 btn.addEventListener('click', loadProfileData);
             });
+            if (document.body.classList.contains('logged-in')) {
+                loadProfileData();
+            }
 
             if (emailInput) {
                 emailInput.addEventListener('input', () => {
@@ -1840,6 +1891,113 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                         } else { showCustomToast(data.message || 'Failed to disconnect', 'error'); }
                     } catch { showCustomToast('Network error', 'error'); }
                     finally { disconnectBtn.innerHTML = originalText; disconnectBtn.disabled = false; }
+                });
+            }
+
+            // --- 8. ALERT THRESHOLD MANAGEMENT (HYBRID: AUTOMATIC + MANUAL) ---
+            const thresholdForm = document.getElementById('alertThresholdForm');
+            if (thresholdForm) {
+                const modeSel = document.getElementById('alertModeSelect');
+                const modeHint = document.getElementById('alertModeHint');
+                const modeBadge = document.getElementById('alertModeBadge');
+                const manualWrap = document.getElementById('manualThresholdControls');
+                const rangeInput = document.getElementById('alertThresholdRange');
+                const numInput = document.getElementById('alertThresholdInput');
+                const litersPreview = document.getElementById('thresholdLitersPreview');
+                const msgEl = document.getElementById('alertThresholdMsg');
+                const saveBtn = document.getElementById('saveThresholdBtn');
+
+                function syncThresholdPreview() {
+                    const pct = Math.max(0, Math.min(100, parseFloat(numInput.value) || 0));
+                    const tank = Number(window.IFUELMO_TANK_LITERS || 4.2);
+                    const liters = ((pct / 100) * tank).toFixed(2);
+                    if (litersPreview) {
+                        litersPreview.textContent = pct > 0 ? `≈ ${liters} L of ${tank.toFixed(1)} L` : 'Manual alert off';
+                    }
+                    const mode = modeSel ? modeSel.value : 'hybrid';
+                    if (modeBadge) {
+                        modeBadge.textContent = mode === 'auto' ? 'Automatic' : (mode === 'manual' ? 'Manual' : 'Hybrid');
+                    }
+                    if (manualWrap) {
+                        manualWrap.style.opacity = mode === 'auto' ? '0.5' : '1';
+                    }
+                    if (modeHint) {
+                        if (mode === 'auto') {
+                            modeHint.textContent = 'Automatic mode triggers low-fuel alerts using your ML consumption rate & speed (~20 min riding reserve).';
+                        } else if (mode === 'manual') {
+                            modeHint.textContent = 'Manual mode triggers low-fuel alerts strictly at or below your custom tank percentage.';
+                        } else {
+                            modeHint.textContent = 'Hybrid mode keeps the automatic ML riding-time reserve active AND alerts if your tank reaches your custom percentage first.';
+                        }
+                    }
+                    thresholdForm.querySelectorAll('.threshold-preset-btn').forEach(btn => {
+                        btn.classList.toggle('active', Number(btn.dataset.val) === Math.round(pct));
+                    });
+                }
+
+                rangeInput?.addEventListener('input', () => {
+                    numInput.value = rangeInput.value;
+                    syncThresholdPreview();
+                });
+                numInput?.addEventListener('input', () => {
+                    const v = Math.max(0, Math.min(80, parseInt(numInput.value, 10) || 0));
+                    if (rangeInput) rangeInput.value = v;
+                    syncThresholdPreview();
+                });
+                modeSel?.addEventListener('change', syncThresholdPreview);
+                thresholdForm.querySelectorAll('.threshold-preset-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const val = btn.dataset.val || '25';
+                        numInput.value = val;
+                        if (rangeInput) rangeInput.value = Math.min(80, Number(val));
+                        if (modeSel && modeSel.value === 'auto') modeSel.value = 'hybrid';
+                        syncThresholdPreview();
+                    });
+                });
+                syncThresholdPreview();
+
+                thresholdForm.addEventListener('submit', async function (e) {
+                    e.preventDefault();
+                    if (!saveBtn) return;
+                    const origHtml = saveBtn.innerHTML;
+                    saveBtn.disabled = true;
+                    saveBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving...';
+                    if (msgEl) msgEl.textContent = '';
+
+                    try {
+                        const fd = new FormData(thresholdForm);
+                        const res = await fetch('save_threshold.php', { method: 'POST', body: fd });
+                        const data = await res.json();
+                        if (data.success) {
+                            const savedPct = Number(data.alert_threshold_pct ?? numInput.value);
+                            const savedMode = data.alert_mode || modeSel.value;
+                            window.IFUELMO_ALERT_THRESHOLD = savedPct;
+                            window.IFUELMO_ALERT_MODE = savedMode;
+                            if (window.updateFuelAlertConfig) {
+                                window.updateFuelAlertConfig(savedPct, savedMode);
+                            }
+                            if (msgEl) {
+                                msgEl.style.color = '#22c55e';
+                                msgEl.textContent = data.message || 'Alert settings saved!';
+                            }
+                            if (window.showCustomToast) window.showCustomToast('Alert threshold settings saved!');
+                        } else {
+                            if (msgEl) {
+                                msgEl.style.color = '#ef4444';
+                                msgEl.textContent = data.message || 'Could not save alert settings.';
+                            }
+                            if (window.showCustomToast) window.showCustomToast(data.message || 'Could not save alert settings.', 'error');
+                        }
+                    } catch {
+                        if (msgEl) {
+                            msgEl.style.color = '#ef4444';
+                            msgEl.textContent = 'Network error saving alert settings.';
+                        }
+                        if (window.showCustomToast) window.showCustomToast('Network error', 'error');
+                    } finally {
+                        saveBtn.disabled = false;
+                        saveBtn.innerHTML = origHtml;
+                    }
                 });
             }
         })();
@@ -2170,8 +2328,9 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                     if (activeTargetStation && currentUserLatLng) {
                         const distM = haversineTripM(currentUserLatLng.lat, currentUserLatLng.lng, activeTargetStation.lat, activeTargetStation.lng);
                         if (distM <= 50) {
-                            liveTargetText.style.color = '#22c55e';
-                            liveTargetText.textContent = `📍 Arrived at ${activeTargetStation.name}!`;
+                            liveTargetText.style.color = '#1fa855';
+                            liveTargetText.innerHTML = '<i class="fa-solid fa-location-dot"></i> ';
+                            liveTargetText.appendChild(document.createTextNode(`Arrived at ${activeTargetStation.name}!`));
                         } else {
                             liveTargetText.style.color = '#fde047';
                             const distLabel = distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${Math.round(distM)} m`;
@@ -2358,7 +2517,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                     tripWatchId = navigator.geolocation.watchPosition(
                         renderTripUserMarker,
                         (err) => {
-                            if (liveGpsText) liveGpsText.textContent = '⚠ GPS: ' + (err.message || 'waiting');
+                            if (liveGpsText) liveGpsText.innerHTML = `<i class="fa-solid fa-triangle-exclamation" style="color:#e5a00d;"></i> GPS: ${(err.message || 'waiting').replace(/[<>&]/g, '')}`;
                         },
                         { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
                     );
@@ -2449,10 +2608,18 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
             </div>`;
             }
 
+            function fmtTripDetour(km) {
+                const n = Number(km);
+                if (!Number.isFinite(n)) return '0 m';
+                return n < 1 ? `${Math.round(n * 1000)} m` : `${n.toFixed(2)} km`;
+            }
+
             async function drawRouteAndFetch() {
                 updateFindBtnState(false, 'Calculating...');
                 resultsDiv.classList.add('hidden');
                 stationsLayer.clearLayers();
+                activeTargetStation = null;
+                updateTripLiveHud(null);
                 if (routePolyline) tripMap.removeLayer(routePolyline);
                 window.tripMapInstance = tripMap;
                 try {
@@ -2464,7 +2631,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                     routePolyline = L.polyline(routeCoords, { color: '#3b82f6', weight: 6, opacity: 0.8 }).addTo(tripMap);
                     findBtn.textContent = 'Analyzing Fuel...';
 
-                    const corridorKm = corridorSelect ? parseFloat(corridorSelect.value) : 1.0;
+                    const corridorKm = corridorSelect ? parseFloat(corridorSelect.value) : 0.2;
                     const apiRes = await fetch('api/plan_trip.php', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -2508,7 +2675,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                         <div style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;" onclick="window.tripMapInstance.flyTo([${b.lat}, ${b.lng}], 16)">
                             <div>
                                 <strong style="font-size:14px; color:#fff;">${escTripHtml(b.name)}</strong>
-                                <div style="font-size:11px; color:var(--text-muted);">${b.distance_from_start} km along route${b.eta_minutes ? ` (~${b.eta_minutes} min ride)` : ''} · ${b.distance_from_route} km off route${b.fuel_name ? ' · ' + escTripHtml(b.fuel_name) : ''}</div>
+                                <div style="font-size:11px; color:var(--text-muted);">${b.distance_from_start} km along route${b.eta_minutes ? ` (~${b.eta_minutes} min ride)` : ''} · ${fmtTripDetour(b.distance_from_route)} off route${b.fuel_name ? ' · ' + escTripHtml(b.fuel_name) : ''}</div>
                             </div>
                             <div style="text-align:right;"><strong style="color:#22c55e; font-size:16px;">${fmtTripPrice(b.cheapest_price)}</strong></div>
                         </div>
@@ -2555,7 +2722,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
 
                     const listDiv = document.getElementById('planTripList');
                     if (allStations.length === 0) {
-                        listDiv.innerHTML = `<p style="font-size:13px; color:var(--text-muted); text-align:center;">No active stations found within ${corridorKm} km of this route. Try expanding the corridor above.</p>`;
+                        listDiv.innerHTML = `<p style="font-size:13px; color:var(--text-muted); text-align:center;">No active stations found within ${fmtTripDetour(corridorKm)} of this route. Try expanding the corridor above.</p>`;
                     } else {
                         allStations.forEach(s => {
                             const isBest = bestOverall && s.id === bestOverall.id;
@@ -2586,7 +2753,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                                         <strong style="font-size:14px; color:#fff;">${escTripHtml(s.name)}</strong>
                                         ${badges.join('')}
                                     </div>
-                                    <div style="font-size:11px; color:var(--text-muted);">${s.distance_from_start} km along route${s.eta_minutes ? ` (~${s.eta_minutes} min ride)` : ''} · ${s.distance_from_route} km detour${s.reachable === false ? ' · Beyond safe range' : ''}</div>
+                                    <div style="font-size:11px; color:var(--text-muted);">${s.distance_from_start} km along route${s.eta_minutes ? ` (~${s.eta_minutes} min ride)` : ''} · ${fmtTripDetour(s.distance_from_route)} off route${s.reachable === false ? ' · Beyond safe range' : ''}</div>
                                 </div>
                                 <div style="text-align:right;"><strong style="color:#22c55e; font-size:16px;">${fmtTripPrice(s.cheapest_price)}</strong><div style="font-size:10px; color:var(--text-muted);">${escTripHtml(s.fuel_name || '')}</div></div>
                             </div>
@@ -2672,7 +2839,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                 });
             }
 
-            function createForecastCard(fuel) {
+            function createForecastCard(fuel, displayMode = 'amount') {
 
                 const card = document.createElement('div');
 
@@ -2713,13 +2880,15 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
 
                 const value = Number(fuel.amount);
 
+                const directionOnly = true;
+
                 if (!active) {
 
                     description.textContent = 'Forecast unavailable';
 
                     amount.textContent = '—';
 
-                    unit.textContent = 'per liter';
+                    unit.textContent = directionOnly ? 'status' : 'per liter';
 
                     arrow.innerHTML =
                         '<i class="fa-solid fa-minus"></i>';
@@ -2730,10 +2899,11 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
 
                     description.textContent = 'Expected rollback';
 
-                    amount.textContent =
-                        '₱' + value.toFixed(2);
+                    amount.textContent = directionOnly
+                        ? 'DECREASE'
+                        : ('₱' + value.toFixed(2));
 
-                    unit.textContent = 'per liter';
+                    unit.textContent = directionOnly ? 'trending down' : 'per liter';
 
                     arrow.innerHTML =
                         '<i class="fa-solid fa-arrow-down"></i>';
@@ -2742,10 +2912,11 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
 
                     description.textContent = 'Expected increase';
 
-                    amount.textContent =
-                        '₱' + value.toFixed(2);
+                    amount.textContent = directionOnly
+                        ? 'INCREASE'
+                        : ('₱' + value.toFixed(2));
 
-                    unit.textContent = 'per liter';
+                    unit.textContent = directionOnly ? 'trending up' : 'per liter';
 
                     arrow.innerHTML =
                         '<i class="fa-solid fa-arrow-up"></i>';
@@ -2756,7 +2927,7 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
 
                     description.textContent = 'Prices expected to remain stable';
 
-                    amount.textContent = '₱0.00';
+                    amount.textContent = directionOnly ? 'STABLE' : '₱0.00';
 
                     unit.textContent = 'no expected change';
 
@@ -2886,12 +3057,14 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
 
                     updateOutlook(validFuels);
 
+                    const forecastDisplayMode = data.display_mode || 'amount';
+
                     forecastList.innerHTML = '';
 
                     validFuels.forEach(function (fuel) {
 
                         forecastList.appendChild(
-                            createForecastCard(fuel)
+                            createForecastCard(fuel, forecastDisplayMode)
                         );
 
                     });
@@ -3035,89 +3208,6 @@ $_SESSION['pair_csrf'] = bin2hex(random_bytes(32));
                         btn.disabled = false;
                         btn.innerHTML = originalHTML;
                     }
-                }
-            };
-
-            window.checkDbTripStatus = async function () {
-                const sumEl = document.getElementById('dbSyncSummary');
-                const outEl = document.getElementById('dbTestOutput');
-                if (!sumEl) return;
-                try {
-                    const res = await fetch('live_estimate.php', { cache: 'no-store' });
-                    const d = await res.json();
-                    if (!res.ok || d.error) throw new Error(d.error || ('HTTP ' + res.status));
-                    const lastDist = (d.last_distance_km != null) ? `${Number(d.last_distance_km).toFixed(3)} km` : 'anchor';
-                    const lastFuel = (d.current_fuel_pct != null) ? `${Number(d.current_fuel_pct).toFixed(1)}%` : '—';
-                    const lastInfo = d.last_segment_at
-                        ? `Last saved (#${d.last_segment_id || '?'}): ${d.last_segment_at} · Fuel ${lastFuel} · Dist ${lastDist}`
-                        : 'Last saved: None recorded yet for this device.';
-                    sumEl.innerHTML = `<strong>DB (\`trip_segments\`):</strong> ${d.total_db_rows ?? 0} total row(s) · ${d.valid_distance_rows ?? 0} trip point(s) (&ge; 0.01 km)<br><span style="color:#8b92a5;">${lastInfo}</span>`;
-                    if (outEl) {
-                        outEl.style.display = 'block';
-                        outEl.style.color = '#60a5fa';
-                        outEl.textContent = `Live DB check OK (${new Date().toLocaleTimeString()}).`;
-                    }
-                } catch (err) {
-                    if (outEl) {
-                        outEl.style.display = 'block';
-                        outEl.style.color = '#ef4444';
-                        outEl.textContent = 'DB check failed: ' + err.message;
-                    }
-                }
-            };
-
-            window.testSaveGpsPointNow = async function () {
-                const btn = document.getElementById('testGpsSaveBtn');
-                const outEl = document.getElementById('dbTestOutput');
-                const showOut = (msg, color) => {
-                    if (!outEl) return;
-                    outEl.style.display = 'block';
-                    outEl.style.color = color;
-                    outEl.textContent = msg;
-                };
-                if (!navigator.geolocation) { showOut('Geolocation not supported in this browser.', '#ef4444'); return; }
-                const origHtml = btn ? btn.innerHTML : '';
-                if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Testing…'; }
-                showOut('Checking ESP32 & acquiring GPS…', '#3b82f6');
-                try {
-                    const devRes = await fetch('device_data.php', { cache: 'no-store' });
-                    const devData = await devRes.json();
-                    if (!devRes.ok || !devData._device) throw new Error(devData.error || 'No paired ESP32 device found.');
-                    const fuelPct = parseFloat(devData.field1);
-                    if (!Number.isFinite(fuelPct)) throw new Error('ESP32 ThingSpeak field1 missing.');
-                    const ageSec = devData.created_at ? Math.round((Date.now() - new Date(devData.created_at).getTime()) / 1000) : 9999;
-                    if (ageSec > 90) throw new Error(`ESP32 offline (last ThingSpeak reading ${ageSec}s ago, must be <= 90s).`);
-
-                    const pos = await new Promise((resolve, reject) => {
-                        navigator.geolocation.getCurrentPosition(resolve, () => {
-                            navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: false, maximumAge: 5000, timeout: 10000 });
-                        }, { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
-                    });
-
-                    const body = new URLSearchParams({
-                        device_id: String(devData._device.id),
-                        fuel_percentage: String(fuelPct),
-                        gps_lat: String(pos.coords.latitude),
-                        gps_lng: String(pos.coords.longitude),
-                        is_anchor: '1',
-                        client_ts: String(Math.floor(Date.now() / 1000))
-                    });
-                    const trRes = await fetch('track.php', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        body: body.toString()
-                    });
-                    const trData = await trRes.json();
-                    if (trRes.ok && trData.status === 'ok') {
-                        showOut(`✅ Saved test point #${trData.id} (±${Math.round(pos.coords.accuracy)}m · Fuel ${trData.fuel_percentage}% · Dist ${trData.distance_km ?? 0} km).`, '#22c55e');
-                        await window.checkDbTripStatus();
-                    } else {
-                        showOut(`⚠ Server response: ${trData.reason || trData.error || JSON.stringify(trData)}`, '#eab308');
-                    }
-                } catch (err) {
-                    showOut('❌ Test failed: ' + (err.message || 'Location denied or timeout'), '#ef4444');
-                } finally {
-                    if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
                 }
             };
 

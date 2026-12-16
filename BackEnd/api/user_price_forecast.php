@@ -9,6 +9,7 @@
 session_start();
 
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../includes/ml_client.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
@@ -25,6 +26,13 @@ if (empty($_SESSION['user_id'])) {
 }
 
 try {
+    // Automatically run ARIMA if stored forecasts are missing or stale (> 6 hours)
+    $autoMeta = ['auto_ran' => false, 'success' => true, 'reason' => 'fresh'];
+    try {
+        $autoMeta = ml_ensure_fresh_price_forecast($pdo, 6, 18, null, true);
+    } catch (Throwable $autoErr) {
+        error_log('User forecast auto-ARIMA note: ' . $autoErr->getMessage());
+    }
 
     $groups = [
         'gasoline' => 'Gasoline',
@@ -92,9 +100,12 @@ try {
         ];
     }
 
+    $displayMode = 'direction_only';
+
     echo json_encode([
         'success' => true,
         'generated_at' => date('c'),
+        'display_mode' => $displayMode,
         'total' => count($forecasts),
         'forecasts' => $forecasts
     ], JSON_UNESCAPED_UNICODE);

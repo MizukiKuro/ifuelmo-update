@@ -62,8 +62,9 @@ int medianIndex = 0;
 
 const float EMA_ALPHA = 0.06f;
 const float REPORT_DEADBAND_PCT = 3.0f;  // Ignore drift smaller than 3%
-const float REFUEL_SNAP_PCT     = 8.0f;  // Snap quickly on large refuel/drop >= 8%
-const int   CONFIRM_CYCLES      = 3;     // Must stay shifted for 3 cycles (~48s) before updating
+const float REFUEL_SNAP_PCT     = 8.0f;  // Snap quickly ONLY on upward refuel >= 8%
+const int   CONFIRM_CYCLES      = 3;     // Upward drift confirmation cycles (~48s)
+const int   DROP_CONFIRM_CYCLES = 4;     // Downward drop requires 4 steady cycles (~64s) to reject tilt/slosh
 int   pendingChangeCycles = 0;
 int   pendingDirection    = 0;           // +1 up, -1 down, 0 none
 bool  hasSmoothedReading  = false;
@@ -522,17 +523,19 @@ float readStabilizedFuelPercent() {
   float diff = smoothedFuelPct - lastReportedFuelPct;
   float absDiff = fabsf(diff);
 
-  // Large change (e.g., refueling): snap immediately after 1 confirmation
-  if (absDiff >= REFUEL_SNAP_PCT) {
+  // Refueling only (upward jump >= REFUEL_SNAP_PCT): snap quickly.
+  // Large downward dips (tilt/braking/slosh) MUST wait for DROP_CONFIRM_CYCLES so slosh never locks in.
+  if (diff >= REFUEL_SNAP_PCT) {
     lastReportedFuelPct = roundf(smoothedFuelPct);
     pendingChangeCycles = 0;
     pendingDirection = 0;
     return lastReportedFuelPct;
   }
 
-  // Normal change >= deadband: require CONFIRM_CYCLES consecutive cycles in same direction
+  // Normal change >= deadband: require sustained consecutive cycles in same direction
   if (absDiff >= REPORT_DEADBAND_PCT) {
     int dir = (diff > 0.0f) ? 1 : -1;
+    int requiredCycles = (dir < 0) ? DROP_CONFIRM_CYCLES : CONFIRM_CYCLES;
     if (dir == pendingDirection) {
       pendingChangeCycles++;
     } else {
@@ -540,7 +543,7 @@ float readStabilizedFuelPercent() {
       pendingChangeCycles = 1;
     }
 
-    if (pendingChangeCycles >= CONFIRM_CYCLES) {
+    if (pendingChangeCycles >= requiredCycles) {
       lastReportedFuelPct = roundf(smoothedFuelPct);
       pendingChangeCycles = 0;
       pendingDirection = 0;

@@ -30,24 +30,32 @@ try {
         exit;
     }
 
-    $devicePk   = (int)$device['id'];
-    $tankLiters = user_tank_liters($pdo, $userId);
+    $devicePk    = (int)$device['id'];
+    $tankLiters  = user_tank_liters($pdo, $userId);
+    // Physical motorcycle consumption bounds (12.5 - 100 km/L -> 0.010 - 0.080 L/km)
+    $minPctPerKm = (0.010 / max(1.0, $tankLiters)) * 100.0;
+    $maxPctPerKm = (0.080 / max(1.0, $tankLiters)) * 100.0;
 
     $sumStmt = $pdo->prepare("
         SELECT
-            COUNT(*)                              AS segments,
-            COALESCE(SUM(distance_km), 0)         AS total_km,
-            COALESCE(AVG(consumption_pct_per_km),0) AS avg_pct_per_km
-        FROM (
-            SELECT distance_km, consumption_pct_per_km
-            FROM trip_segments
-            WHERE device_id = ?
-              AND distance_km IS NOT NULL
-            ORDER BY created_at DESC, id DESC
-            LIMIT 20
-        ) t
+            (SELECT COUNT(*) FROM (
+                SELECT id FROM trip_segments
+                WHERE device_id = ? AND distance_km IS NOT NULL
+                ORDER BY created_at DESC, id DESC LIMIT 20
+            ) t_cnt) AS segments,
+            (SELECT COALESCE(SUM(distance_km), 0) FROM (
+                SELECT distance_km FROM trip_segments
+                WHERE device_id = ? AND distance_km IS NOT NULL
+                ORDER BY created_at DESC, id DESC LIMIT 20
+            ) t_dist) AS total_km,
+            (SELECT COALESCE(AVG(consumption_pct_per_km), 0) FROM (
+                SELECT consumption_pct_per_km FROM trip_segments
+                WHERE device_id = ?
+                  AND consumption_pct_per_km BETWEEN ? AND ?
+                ORDER BY created_at DESC, id DESC LIMIT 20
+            ) t_rate) AS avg_pct_per_km
     ");
-    $sumStmt->execute([$devicePk]);
+    $sumStmt->execute([$devicePk, $devicePk, $devicePk, $minPctPerKm, $maxPctPerKm]);
     $summary = $sumStmt->fetch(PDO::FETCH_ASSOC);
 
     $lastStmt = $pdo->prepare("

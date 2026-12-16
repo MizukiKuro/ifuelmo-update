@@ -163,35 +163,10 @@ try {
         exit;
     }
 
-    $consumption = null;
-    if ($prev && $distanceKm !== null) {
-        $fuelDrop = (float)$prev['fuel_percentage'] - $fuelPct;
-        if ($fuelDrop >= 0.5) {
-            // Accumulate distance ridden in this trip since the previous consumption anchor
-            $accumulatedKm = $distanceKm;
-            $anchorStmt = $pdo->prepare("
-                SELECT distance_km, consumption_pct_per_km, created_at
-                FROM trip_segments
-                WHERE device_id = ?
-                ORDER BY created_at DESC, id DESC
-                LIMIT 100
-            ");
-            $anchorStmt->execute([$deviceId]);
-            $lastTs = time();
-            foreach ($anchorStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                $rowTs = strtotime($row['created_at']);
-                if (($lastTs - $rowTs) > 1800) break; // Stop at trip boundary
-                if ($row['consumption_pct_per_km'] !== null) break; // Stop at previous recorded drop
-                if ($row['distance_km'] !== null) {
-                    $accumulatedKm += (float)$row['distance_km'];
-                }
-                $lastTs = $rowTs;
-            }
-            if ($accumulatedKm >= 0.25) {
-                $consumption = min($fuelDrop / $accumulatedKm, 10.0);
-            }
-        }
-    }
+    $tankLiters  = user_tank_liters($pdo, $userId);
+    // Physical motorcycle fuel rate bounds (12.5 - 100 km/L -> 0.010 - 0.080 L/km)
+    $minPctPerKm = (0.010 / max(1.0, $tankLiters)) * 100.0;
+    $maxPctPerKm = (0.080 / max(1.0, $tankLiters)) * 100.0;
 
     // Preserve real departure timestamp when an offline/anchor point is queued slightly before arrival
     $recordTs = time();
@@ -201,6 +176,55 @@ try {
         }
     }
     $recordCreatedAt = date('Y-m-d H:i:s', $recordTs);
+
+    // Anchor-based consumption calculation: accumulates trip distance from the last valid anchor
+    // (or trip start) so slosh dips over < 1 km never produce inflated L/km spikes.
+    $consumption = null;
+    if ($prev && $distanceKm !== null) {
+        $accumulatedKm = $distanceKm;
+        $anchorFuelPct = (float)$prev['fuel_percentage'];
+        $laterFuelPct  = $fuelPct;
+
+        $anchorStmt = $pdo->prepare("
+            SELECT fuel_percentage, distance_km, consumption_pct_per_km, created_at
+            FROM trip_segments
+            WHERE device_id = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT 100
+        ");
+        $anchorStmt->execute([$deviceId]);
+        $lastTs = $recordTs;
+        foreach ($anchorStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $rowTs = strtotime($row['created_at']);
+            if (($lastTs - $rowTs) > 1800) break; // Stop at trip boundary
+            $rowFuel = (float)$row['fuel_percentage'];
+
+            // Stop at a refueling jump (>= +8% going forward in time) so post-refuel starts clean
+            if (($laterFuelPct - $rowFuel) >= 8.0) {
+                break;
+            }
+
+            if ($row['consumption_pct_per_km'] !== null) {
+                $anchorFuelPct = $rowFuel;
+                break; // Previous recorded anchor already accounts for earlier distance
+            }
+
+            $anchorFuelPct = $rowFuel;
+            if ($row['distance_km'] !== null) {
+                $accumulatedKm += (float)$row['distance_km'];
+            }
+            $laterFuelPct = $rowFuel;
+            $lastTs = $rowTs;
+        }
+
+        $fuelDrop = $anchorFuelPct - $fuelPct;
+        if ($fuelDrop >= 0.5 && $accumulatedKm >= 1.0) {
+            $rawPctPerKm = $fuelDrop / $accumulatedKm;
+            if ($rawPctPerKm >= $minPctPerKm && $rawPctPerKm <= $maxPctPerKm) {
+                $consumption = $rawPctPerKm;
+            }
+        }
+    }
 
     $insert = $pdo->prepare("
         INSERT INTO trip_segments
@@ -295,13 +319,13 @@ try {
                     FROM (
                         SELECT consumption_pct_per_km FROM trip_segments
                         WHERE device_id = ?
-                          AND consumption_pct_per_km IS NOT NULL
+                          AND consumption_pct_per_km BETWEEN ? AND ?
                           AND distance_km >= 0.010
                           AND id != ?
                         ORDER BY created_at DESC, id DESC LIMIT 30
                     ) t
                 ");
-                $baseStmt->execute([$deviceId, $newId]);
+                $baseStmt->execute([$deviceId, $minPctPerKm, $maxPctPerKm, $newId]);
                 $base = $baseStmt->fetch(PDO::FETCH_ASSOC);
 
                 $n = (int)$base['n'];
@@ -365,20 +389,22 @@ try {
         }
     }
 
-    // Rolling summary for the response
+    // Rolling summary for the response (filters slosh outliers outside realistic motorcycle bounds)
     $sumStmt = $pdo->prepare("
         SELECT
-            COUNT(*) AS segments,
-            COALESCE(SUM(distance_km), 0) AS total_km,
-            COALESCE(AVG(consumption_pct_per_km), 0) AS avg_pct_per_km
-        FROM (
-            SELECT distance_km, consumption_pct_per_km
-            FROM trip_segments
-            WHERE device_id = ? AND distance_km IS NOT NULL
-            ORDER BY created_at DESC, id DESC LIMIT 20
-        ) t
+            (SELECT COUNT(*) FROM (
+                SELECT id FROM trip_segments
+                WHERE device_id = ? AND distance_km IS NOT NULL
+                ORDER BY created_at DESC, id DESC LIMIT 20
+            ) s_cnt) AS segments,
+            (SELECT COALESCE(AVG(consumption_pct_per_km), 0) FROM (
+                SELECT consumption_pct_per_km FROM trip_segments
+                WHERE device_id = ?
+                  AND consumption_pct_per_km BETWEEN ? AND ?
+                ORDER BY created_at DESC, id DESC LIMIT 20
+            ) s_avg) AS avg_pct_per_km
     ");
-    $sumStmt->execute([$deviceId]);
+    $sumStmt->execute([$deviceId, $deviceId, $minPctPerKm, $maxPctPerKm]);
     $summary = $sumStmt->fetch(PDO::FETCH_ASSOC);
 
     echo json_encode([

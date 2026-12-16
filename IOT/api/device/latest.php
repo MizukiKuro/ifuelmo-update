@@ -49,6 +49,17 @@ try {
         ];
     }
 
+    $alertMode = 'hybrid';
+    try {
+        $modeStmt = $pdo->prepare("SELECT value FROM settings WHERE key_name = ? LIMIT 1");
+        $modeStmt->execute(['alert_mode_u' . (int)$_SESSION['user_id']]);
+        $mv = strtolower(trim((string)($modeStmt->fetchColumn() ?: 'hybrid')));
+        if (in_array($mv, ['hybrid', 'auto', 'manual'], true)) {
+            $alertMode = $mv;
+        }
+    } catch (Throwable $ignore) {
+    }
+
     json_out([
         'success' => true,
         'paired'  => true,
@@ -57,6 +68,7 @@ try {
             'tankLiters'        => $tankLiters,
             'lastSeen'          => date('Y-m-d H:i:s'),
             'alertThresholdPct' => (float)$device['alert_threshold_pct'],
+            'alertMode'         => $alertMode,
         ],
         'reading' => $reading,
     ]);

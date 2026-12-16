@@ -38,10 +38,13 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Dashboard - iFuelMo</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="assets/css/style.css">
-    <link rel="stylesheet" href="assets/css/admin.css">
+    <link rel="stylesheet" href="assets/css/style.css?v=<?= @filemtime(__DIR__ . '/FrontEnd/assets/css/style.css') ?: 1 ?>">
+    <link rel="stylesheet" href="assets/css/admin.css?v=<?= @filemtime(__DIR__ . '/FrontEnd/assets/css/admin.css') ?: 1 ?>">
     <style>
         /* ============================================================
            ADMIN PANEL — Inline styles
@@ -70,12 +73,12 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
         .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
         .stat-card { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: var(--radius-card); padding: 16px; display: flex; align-items: center; gap: 12px; box-shadow: var(--shadow); }
         .stat-icon { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
-        .stat-icon.green { background: rgba(34,197,94,0.15); color: #22c55e; }
+        .stat-icon.green { background: rgba(31,168,85,0.15); color: #1fa855; }
         .stat-icon.blue { background: rgba(59,130,246,0.15); color: #3b82f6; }
-        .stat-icon.purple { background: rgba(139,92,246,0.15); color: #8b5cf6; }
-        .stat-icon.yellow { background: rgba(234,179,8,0.15); color: #eab308; }
-        .stat-icon.red { background: rgba(239,68,68,0.15); color: #ef4444; }
-        .stat-card strong { display: block; font-size: 22px; font-weight: 800; line-height: 1; }
+        .stat-icon.purple { background: rgba(59,130,246,0.14); color: #60a5fa; }
+        .stat-icon.yellow { background: rgba(229,160,13,0.15); color: #e5a00d; }
+        .stat-icon.red { background: rgba(229,72,77,0.15); color: #e5484d; }
+        .stat-card strong { display: block; font-size: 22px; font-weight: 700; line-height: 1; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
         .stat-card span { font-size: 11px; color: var(--text-muted); margin-top: 4px; display: block; }
 
         .table-scroll { overflow-x: auto; }
@@ -127,9 +130,9 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
         .request-card .req-actions { display: flex; gap: 8px; margin-top: 4px; }
         .request-card .req-comment { font-size: 12px; color: var(--text-muted); font-style: italic; margin-top: 4px; }
 
-        .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.7); backdrop-filter: blur(4px); z-index: 20000; display: flex; align-items: center; justify-content: center; padding: 20px; opacity: 1; transition: opacity 0.2s ease; }
+        .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.72); z-index: 20000; display: flex; align-items: center; justify-content: center; padding: 20px; opacity: 1; transition: opacity 0.2s ease; }
         .modal-overlay.hidden { opacity: 0; pointer-events: none; }
-        .modal-card { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: var(--radius-card); padding: 24px; width: 100%; max-width: 420px; box-shadow: 0 20px 50px rgba(0,0,0,0.6); text-align: left; max-height: 90vh; overflow-y: auto; }
+        .modal-card { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: var(--radius-card); padding: 24px; width: 100%; max-width: 420px; box-shadow: var(--shadow-float); text-align: left; max-height: 90vh; overflow-y: auto; }
         .modal-lg { max-width: 560px; }
         .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
         .modal-header h3 { font-size: 18px; color: var(--text-main); }
@@ -288,11 +291,43 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
             <h1 class="greeting">Fuel Price Management</h1>
 
             <div class="main-card" style="margin-bottom:18px;">
+                <style>
+                    .hybrid-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; margin-bottom:12px; padding:12px; border-radius:10px; background:rgba(148,163,184,0.08); border:1px solid var(--border-light, rgba(148,163,184,0.22)); }
+                    .hybrid-field { display:flex; flex-direction:column; gap:4px; min-width:145px; flex:1; }
+                    .hybrid-field label { font-size:0.75rem; font-weight:700; color:var(--text-muted, #64748b); text-transform:uppercase; letter-spacing:0.03em; }
+                    .hybrid-tabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+                    .hybrid-tab-btn { padding:7px 14px; border-radius:8px; border:1px solid var(--border-light, rgba(148,163,184,0.3)); background:transparent; color:var(--text-main, inherit); cursor:pointer; font-size:0.84rem; font-weight:600; transition:all .15s; }
+                    .hybrid-tab-btn.active { background:#2563eb; color:#fff; border-color:#2563eb; }
+                    .hybrid-brand-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:12px; margin-bottom:14px; }
+                    .hybrid-brand-card { border:1px solid var(--border-light, rgba(148,163,184,0.25)); border-radius:10px; padding:12px; background:var(--bg-card, rgba(255,255,255,0.03)); }
+                    .hybrid-brand-head { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:8px; }
+                    .hybrid-brand-inputs { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
+                    .hybrid-mini-field { display:flex; flex-direction:column; gap:3px; font-size:0.76rem; }
+                    .hybrid-mini-field span { color:var(--text-muted,#64748b); display:flex; justify-content:space-between; gap:4px; }
+                    .hybrid-num { width:100%; padding:5px 7px; border-radius:6px; border:1px solid var(--border-light, rgba(148,163,184,0.35)); background:var(--bg-input, rgba(15,23,42,0.04)); color:inherit; font-weight:600; font-size:0.85rem; }
+                    .hybrid-pill { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:600; background:rgba(37,99,235,0.12); color:#3b82f6; }
+                    .hybrid-pill.warn { background:rgba(245,158,11,0.16); color:#d97706; }
+                    .hybrid-pill.partial { background:rgba(59,130,246,0.14); color:#2563eb; }
+                    .hybrid-pill.ok { background:rgba(16,185,129,0.14); color:#10b981; }
+                    .hybrid-branch-cell { display:flex; flex-direction:column; gap:3px; min-width:92px; }
+                    .hybrid-branch-sub { font-size:0.72rem; color:var(--text-muted,#64748b); }
+                    .hybrid-num.is-locked { background:rgba(245,158,11,0.08); border-color:rgba(245,158,11,0.45); color:var(--text-muted,#94a3b8); }
+                    .hybrid-check { width:18px; height:18px; accent-color:#2563eb; cursor:pointer; vertical-align:middle; }
+                    .hybrid-selection-bar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 14px; margin-bottom:10px; border-radius:10px; background:rgba(37,99,235,0.12); border:1px solid rgba(37,99,235,0.4); }
+                    .hybrid-selection-bar.hidden { display:none !important; }
+                    .fc-brand-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:12px; margin-bottom:14px; }
+                    .fc-brand-card { border:1px solid var(--border-light, rgba(148,163,184,0.25)); border-radius:10px; padding:12px; }
+                    .fc-fuel-row { display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; padding:4px 0; border-top:1px dashed rgba(148,163,184,0.2); }
+                    .fc-delta-up { color:#dc2626; font-weight:700; }
+                    .fc-delta-down { color:#16a34a; font-weight:700; }
+                    .fc-delta-flat { color:var(--text-muted,#64748b); font-weight:600; }
+                </style>
+
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
                     <div>
                         <h3 style="margin:0 0 4px;">Online Baseline Price Sync (Hybrid)</h3>
                         <p style="margin:0; font-size:0.86rem; color:var(--text-muted,#64748b);">
-                            Fetch Philippines benchmark pump prices online, adjust if needed for Cebu stations, and apply without overwriting manually edited station prices.
+                            Fetch Philippines benchmark pump prices, tune prices by <strong>Brand</strong>, <strong>Branch/Station</strong>, or <strong>Cebu Area</strong>, and sync without overwriting manual station overrides.
                         </p>
                     </div>
                     <button type="button" id="btnFetchOnlinePrices" class="btn-outline" onclick="Admin.fetchOnlinePricesPreview()">
@@ -301,10 +336,140 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
                 </div>
 
                 <div id="onlineSyncMeta" style="font-size:0.84rem; color:var(--text-muted,#64748b); padding:8px 12px; border-radius:8px; background:rgba(148,163,184,0.1); margin-bottom:12px;">
-                    Click <strong>Fetch Online Prices</strong> to load online Philippines benchmark prices and Cebu station coverage.
+                    Click <strong>Fetch Online Prices</strong> to load Philippines benchmark prices, Cebu brand averages, and per-branch hybrid pricing.
                 </div>
 
                 <div id="onlineSyncInputs" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:12px; margin-bottom:14px;"></div>
+
+                <div id="onlineSyncWorkbench" class="hidden">
+                    <div class="hybrid-toolbar">
+                        <div class="hybrid-field" style="flex:2; min-width:220px;">
+                            <label for="onlineSyncStrategy">Hybrid Pricing Strategy</label>
+                            <select id="onlineSyncStrategy" class="input-inline" onchange="Admin.setOnlineSyncStrategy(this.value)">
+                                <option value="brand_hybrid">Brand-Tiered Hybrid (Online benchmark + each brand's Cebu spread)</option>
+                                <option value="branch_hybrid">Branch-Specific Hybrid (Each branch's current price + market delta)</option>
+                                <option value="global_flat">Uniform Global Benchmark (Same price per fuel type)</option>
+                            </select>
+                        </div>
+                        <div class="hybrid-field" style="flex:1.4; min-width:190px;">
+                            <label for="onlineSyncScope">Sync Scope Target</label>
+                            <select id="onlineSyncScope" class="input-inline" onchange="Admin.onOnlineSyncFilterChange()">
+                                <option value="all">All Active Stations</option>
+                                <option value="brand">Filtered Brand Only</option>
+                                <option value="area">Filtered Area / City Only</option>
+                                <option value="branches">Checked Branches Only</option>
+                            </select>
+                        </div>
+                        <div class="hybrid-field" style="max-width:220px;">
+                            <label>Quick Offset (+/- View)</label>
+                            <div style="display:flex; gap:6px;">
+                                <input type="number" step="0.05" id="onlineSyncAdjustVal" class="hybrid-num" value="0.00" style="width:76px;" />
+                                <select id="onlineSyncAdjustUnit" class="input-inline" style="width:62px;">
+                                    <option value="php">₱</option>
+                                    <option value="pct">%</option>
+                                </select>
+                                <button type="button" class="btn-outline btn-sm" onclick="Admin.applyOnlineSyncOffset()">Apply</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="hybrid-toolbar" style="padding:10px 12px;">
+                        <div class="hybrid-field">
+                            <label for="onlineSyncBrandFilter">Filter Brand</label>
+                            <select id="onlineSyncBrandFilter" class="input-inline" onchange="Admin.onOnlineSyncFilterChange()">
+                                <option value="">All Brands</option>
+                            </select>
+                        </div>
+                        <div class="hybrid-field">
+                            <label for="onlineSyncAreaFilter">Filter Area / City</label>
+                            <select id="onlineSyncAreaFilter" class="input-inline" onchange="Admin.onOnlineSyncFilterChange()">
+                                <option value="">All Areas</option>
+                            </select>
+                        </div>
+                        <div class="hybrid-field">
+                            <label for="onlineSyncLockFilter">Lock Status</label>
+                            <select id="onlineSyncLockFilter" class="input-inline" onchange="Admin.onOnlineSyncFilterChange()">
+                                <option value="all">All (Locked &amp; Not Locked)</option>
+                                <option value="unlocked">Not Locked Only</option>
+                                <option value="partial">Partially Locked</option>
+                                <option value="locked">Fully Locked Only</option>
+                            </select>
+                        </div>
+                        <div class="hybrid-field" style="flex:1.5;">
+                            <label for="onlineSyncSearch">Search Station / Branch</label>
+                            <input type="text" id="onlineSyncSearch" class="input-inline" placeholder="Search name, brand, or barangay..." oninput="Admin.onOnlineSyncFilterChange()" />
+                        </div>
+                        <div style="display:flex; gap:6px;">
+                            <button type="button" class="btn-ghost btn-sm" onclick="Admin.resetOnlineSyncSuggestions()" title="Recalculate brand & branch prices from fetched benchmark">
+                                <i class="fa-solid fa-rotate-left"></i> Reset Suggestions
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="hybrid-tabs">
+                        <button type="button" id="onlineSyncTabBranch" class="hybrid-tab-btn active" onclick="Admin.setOnlineSyncView('branch')">
+                            <i class="fa-solid fa-gas-pump"></i> Stations / Lock Status (<span id="onlineSyncBranchCount">0</span>)
+                        </button>
+                        <button type="button" id="onlineSyncTabBrand" class="hybrid-tab-btn" onclick="Admin.setOnlineSyncView('brand')">
+                            <i class="fa-solid fa-tags"></i> By Brand Matrix (<span id="onlineSyncBrandCount">0</span>)
+                        </button>
+                    </div>
+
+                    <div id="onlineSyncBrandWrap" class="hidden">
+                        <div id="onlineSyncBrandGrid" class="hybrid-brand-grid"></div>
+                    </div>
+
+                    <div id="onlineSyncBranchWrap">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px; font-size:0.82rem; color:var(--text-muted,#64748b);">
+                            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                                <label style="cursor:pointer; font-weight:600; display:inline-flex; align-items:center; gap:6px;">
+                                    <input type="checkbox" class="hybrid-check" id="onlineSyncCheckAll" onchange="Admin.toggleAllOnlineBranches(this.checked)" />
+                                    Select / Unselect all visible
+                                </label>
+                                <button type="button" class="btn-ghost btn-sm" style="padding:5px 10px; font-size:0.78rem;" onclick="Admin.selectUnlockedBranches()">
+                                    <i class="fa-solid fa-lock-open"></i> Select Not Locked
+                                </button>
+                                <span id="onlineSyncLockSummary" style="font-weight:600;"></span>
+                            </div>
+                            <span id="onlineSyncCheckedInfo">0 station(s) checked</span>
+                        </div>
+
+                        <div id="onlineSyncSelectionActions" class="hybrid-selection-bar hidden">
+                            <div id="onlineSyncSelectionBarInfo" style="font-size:0.86rem; font-weight:600;"></div>
+                            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                                <button type="button" id="btnApplyCheckedSkipLocked" class="btn-primary-green btn-sm" onclick="Admin.applyCheckedOnlineSync('update_unlocked')">
+                                    <i class="fa-solid fa-check-double"></i> Apply Prices (Except Locked)
+                                </button>
+                                <button type="button" id="btnApplyCheckedFillMissing" class="btn-outline btn-sm" onclick="Admin.applyCheckedOnlineSync('fill_missing')">
+                                    <i class="fa-solid fa-plus"></i> Fill Missing Only
+                                </button>
+                                <button type="button" class="btn-ghost btn-sm" onclick="Admin.clearBranchSelection()">
+                                    <i class="fa-solid fa-xmark"></i> Clear
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="table-scroll" style="max-height:440px; overflow:auto; margin-bottom:12px;">
+                            <table class="admin-table" id="onlineSyncBranchTable">
+                                <thead>
+                                    <tr>
+                                        <th style="width:36px;"></th>
+                                        <th>Branch / Station</th>
+                                        <th>Area</th>
+                                        <th>Lock Status</th>
+                                        <th>Regular (₱)</th>
+                                        <th>Premium (₱)</th>
+                                        <th>Diesel (₱)</th>
+                                        <th>Kerosene (₱)</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="onlineSyncBranchBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="onlineSyncSelectionSummary" style="font-size:0.82rem; color:var(--text-muted,#64748b); margin-bottom:10px;"></div>
 
                 <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
                     <select id="onlineSyncMode" class="input-inline" style="flex:1; min-width:240px;">
@@ -346,18 +511,18 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
     </div>
 
     <!-- ============================================================
-         PAGE: PRICE FORECAST MANAGEMENT
+         PAGE: AUTOMATED ARIMA PRICE FORECAST
          ============================================================ -->
     <div id="pageForecast" class="page">
         <div class="page-content">
             <div class="page-header-row">
                 <div>
-                    <h1 class="greeting">Price Forecast Management</h1>
-                    <p class="subtext">Manage expected fuel price changes shown to users.</p>
+                    <h1 class="greeting">Automated ARIMA Price Forecast</h1>
+                    <p class="subtext">Automatically computed from ARIMA time-series modeling and online market data &mdash; no manual input required.</p>
                 </div>
                 <div style="display:flex; gap:10px; flex-wrap:wrap;">
-                    <button type="button" id="runArimaForecastBtn" class="btn-primary-green btn-sm" onclick="runAdminArimaForecast()">
-                        <i class="fa-solid fa-wand-magic-sparkles"></i> Run ARIMA Forecast
+                    <button type="button" id="runArimaForecastBtn" class="btn-primary-green btn-sm" onclick="runAdminArimaForecast(false)">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> Sync ARIMA Now
                     </button>
                     <button type="button" class="btn-ghost btn-sm" onclick="loadAdminForecasts()">
                         <i class="fa-solid fa-rotate"></i> Refresh
@@ -366,126 +531,240 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
             </div>
 
             <div class="main-card forecast-admin-intro">
-                <div class="forecast-admin-icon"><i class="fa-solid fa-chart-line"></i></div>
+                <div class="forecast-admin-icon"><i class="fa-solid fa-robot"></i></div>
                 <div>
-                    <h3 class="card-title">Weekly Fuel Price Outlook</h3>
-                    <p class="subtext-sm">Enter the expected rollback or increase amount per liter. These are forecast values and do not change actual station prices.</p>
+                    <h3 class="card-title">Automatic Weekly Fuel Price Outlook (Direction Only)</h3>
+                    <p class="subtext-sm">ARIMA automatically classifies <strong>Gasoline</strong>, <strong>Diesel</strong>, and <strong>Kerosene</strong> as <strong>Increase</strong>, <strong>Decrease</strong>, or <strong>Stable</strong> and publishes updates whenever data is stale (&gt;6 hours) or on schedule &mdash; zero manual entry needed.</p>
                 </div>
             </div>
 
             <div id="adminForecastMessage" class="forecast-admin-message" role="status" aria-live="polite"></div>
 
-            <form id="adminForecastForm" autocomplete="off">
-                <div class="forecast-admin-grid">
-                    <section class="main-card forecast-admin-card">
-                        <div class="forecast-admin-card-head">
-                            <div class="forecast-admin-icon"><i class="fa-solid fa-gas-pump"></i></div>
-                            <div><h3 class="card-title">Gasoline</h3><p class="subtext-sm">Regular and Premium</p></div>
-                        </div>
-                        <label for="forecastGasolineAmount">Change amount (₱ per liter)</label>
-                        <input type="number" id="forecastGasolineAmount" min="0" max="999999.99" step="0.01" value="0.00" required>
-                        <label for="forecastGasolineTrend">Forecast direction</label>
-                        <select id="forecastGasolineTrend" required>
-                            <option value="DECREASE">Rollback / Decrease</option>
-                            <option value="INCREASE">Increase</option>
-                            <option value="STABLE">Stable</option>
-                        </select>
-                        <label for="forecastGasolineDate">Effective date</label>
-                        <input type="date" id="forecastGasolineDate" required>
-                        <label class="forecast-admin-toggle"><input type="checkbox" id="forecastGasolineActive" checked> Display on user dashboard</label>
-                    </section>
-
-                    <section class="main-card forecast-admin-card">
-                        <div class="forecast-admin-card-head">
-                            <div class="forecast-admin-icon"><i class="fa-solid fa-gas-pump"></i></div>
-                            <div><h3 class="card-title">Diesel</h3><p class="subtext-sm">Diesel fuel forecast</p></div>
-                        </div>
-                        <label for="forecastDieselAmount">Change amount (₱ per liter)</label>
-                        <input type="number" id="forecastDieselAmount" min="0" max="999999.99" step="0.01" value="0.00" required>
-                        <label for="forecastDieselTrend">Forecast direction</label>
-                        <select id="forecastDieselTrend" required>
-                            <option value="DECREASE">Rollback / Decrease</option>
-                            <option value="INCREASE">Increase</option>
-                            <option value="STABLE">Stable</option>
-                        </select>
-                        <label for="forecastDieselDate">Effective date</label>
-                        <input type="date" id="forecastDieselDate" required>
-                        <label class="forecast-admin-toggle"><input type="checkbox" id="forecastDieselActive" checked> Display on user dashboard</label>
-                    </section>
-
-                    <section class="main-card forecast-admin-card">
-                        <div class="forecast-admin-card-head">
-                            <div class="forecast-admin-icon"><i class="fa-solid fa-gas-pump"></i></div>
-                            <div><h3 class="card-title">Kerosene</h3><p class="subtext-sm">Kerosene fuel forecast</p></div>
-                        </div>
-                        <label for="forecastKeroseneAmount">Change amount (₱ per liter)</label>
-                        <input type="number" id="forecastKeroseneAmount" min="0" max="999999.99" step="0.01" value="0.00" required>
-                        <label for="forecastKeroseneTrend">Forecast direction</label>
-                        <select id="forecastKeroseneTrend" required>
-                            <option value="DECREASE">Rollback / Decrease</option>
-                            <option value="INCREASE">Increase</option>
-                            <option value="STABLE">Stable</option>
-                        </select>
-                        <label for="forecastKeroseneDate">Effective date</label>
-                        <input type="date" id="forecastKeroseneDate" required>
-                        <label class="forecast-admin-toggle"><input type="checkbox" id="forecastKeroseneActive" checked> Display on user dashboard</label>
-                    </section>
-                </div>
-
-                <div class="main-card forecast-admin-actions">
-                    <div>
-                        <h3 class="card-title">Save Forecast Changes</h3>
-                        <p class="subtext-sm">All three fuel forecasts are saved together.</p>
-                        <p class="subtext-sm">Last saved: <strong id="adminForecastLastUpdated">—</strong></p>
+            <div class="forecast-admin-grid">
+                <section class="main-card forecast-admin-card">
+                    <div class="forecast-admin-card-head">
+                        <div class="forecast-admin-icon"><i class="fa-solid fa-gas-pump"></i></div>
+                        <div style="flex:1;"><h3 class="card-title">Gasoline</h3><p class="subtext-sm">Regular &amp; Premium</p></div>
+                        <span class="hybrid-pill ok">Auto ARIMA</span>
                     </div>
-                    <button type="submit" id="saveAdminForecastBtn" class="btn-primary-green">
-                        <i class="fa-solid fa-floppy-disk"></i> Save All Forecasts
-                    </button>
+                    <div style="padding:10px 12px; border-radius:8px; background:var(--bg-input); display:flex; justify-content:space-between; align-items:center;">
+                        <span style="font-size:12px; color:var(--text-muted); font-weight:600;">Forecast Direction</span>
+                        <span id="forecastGasolineTrendBadge" class="fc-delta-flat">Loading...</span>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-muted); padding:2px 2px;">
+                        <span>Effective Date</span>
+                        <strong id="forecastGasolineDateText" style="color:var(--text-main);">—</strong>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-muted); padding:2px 2px;">
+                        <span>User Dashboard</span>
+                        <strong id="forecastGasolineStatusText" style="color:#22c55e;">—</strong>
+                    </div>
+                </section>
+
+                <section class="main-card forecast-admin-card">
+                    <div class="forecast-admin-card-head">
+                        <div class="forecast-admin-icon"><i class="fa-solid fa-gas-pump"></i></div>
+                        <div style="flex:1;"><h3 class="card-title">Diesel</h3><p class="subtext-sm">Diesel fuel forecast</p></div>
+                        <span class="hybrid-pill ok">Auto ARIMA</span>
+                    </div>
+                    <div style="padding:10px 12px; border-radius:8px; background:var(--bg-input); display:flex; justify-content:space-between; align-items:center;">
+                        <span style="font-size:12px; color:var(--text-muted); font-weight:600;">Forecast Direction</span>
+                        <span id="forecastDieselTrendBadge" class="fc-delta-flat">Loading...</span>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-muted); padding:2px 2px;">
+                        <span>Effective Date</span>
+                        <strong id="forecastDieselDateText" style="color:var(--text-main);">—</strong>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-muted); padding:2px 2px;">
+                        <span>User Dashboard</span>
+                        <strong id="forecastDieselStatusText" style="color:#22c55e;">—</strong>
+                    </div>
+                </section>
+
+                <section class="main-card forecast-admin-card">
+                    <div class="forecast-admin-card-head">
+                        <div class="forecast-admin-icon"><i class="fa-solid fa-gas-pump"></i></div>
+                        <div style="flex:1;"><h3 class="card-title">Kerosene</h3><p class="subtext-sm">Kerosene fuel forecast</p></div>
+                        <span class="hybrid-pill ok">Auto ARIMA</span>
+                    </div>
+                    <div style="padding:10px 12px; border-radius:8px; background:var(--bg-input); display:flex; justify-content:space-between; align-items:center;">
+                        <span style="font-size:12px; color:var(--text-muted); font-weight:600;">Forecast Direction</span>
+                        <span id="forecastKeroseneTrendBadge" class="fc-delta-flat">Loading...</span>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-muted); padding:2px 2px;">
+                        <span>Effective Date</span>
+                        <strong id="forecastKeroseneDateText" style="color:var(--text-main);">—</strong>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-muted); padding:2px 2px;">
+                        <span>User Dashboard</span>
+                        <strong id="forecastKeroseneStatusText" style="color:#22c55e;">—</strong>
+                    </div>
+                </section>
+            </div>
+
+            <div class="main-card forecast-admin-actions">
+                <div style="flex:1; min-width:240px;">
+                    <h3 class="card-title">Automation Status</h3>
+                    <p class="subtext-sm">Forecasts update automatically via Render ARIMA + online PH oil market feeds whenever missing/stale (&gt;6h) or triggered by cron.</p>
+                    <p class="subtext-sm">Last ARIMA sync: <strong id="adminForecastLastUpdated">—</strong> &middot; <span id="adminForecastFreshnessStatus" style="color:var(--text-muted);">Checking...</span></p>
                 </div>
-            </form>
+            </div>
+
+            <div class="main-card" id="adminForecastBreakdownCard" style="margin-top:18px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
+                    <div>
+                        <h3 class="card-title" style="margin-bottom:4px;">Price Trend Outlook by Brand &amp; Branch</h3>
+                        <p class="subtext-sm" style="margin:0;">Current Cebu pump prices alongside each fuel type's forecast direction (Increase / Decrease / Stable).</p>
+                    </div>
+                    <div id="fcBreakdownSummaryBadge" style="font-size:0.82rem; color:var(--text-muted,#64748b);"></div>
+                </div>
+
+                <div class="hybrid-toolbar" style="margin-bottom:14px;">
+                    <div class="hybrid-field">
+                        <label for="fcBrandFilter">Filter Brand</label>
+                        <select id="fcBrandFilter" class="input-inline">
+                            <option value="">All Brands</option>
+                        </select>
+                    </div>
+                    <div class="hybrid-field">
+                        <label for="fcAreaFilter">Filter Area / City</label>
+                        <select id="fcAreaFilter" class="input-inline">
+                            <option value="">All Areas</option>
+                        </select>
+                    </div>
+                    <div class="hybrid-field" style="flex:1.5;">
+                        <label for="fcBranchSearch">Search Branch</label>
+                        <input type="text" id="fcBranchSearch" class="input-inline" placeholder="Search station or street..." />
+                    </div>
+                </div>
+
+                <h4 style="margin:0 0 8px; font-size:0.9rem;">Brand Forecast Averages</h4>
+                <div id="adminForecastBrandGrid" class="fc-brand-grid"></div>
+
+                <h4 style="margin:12px 0 8px; font-size:0.9rem;">Branch Forecast Breakdown (<span id="fcBranchShownCount">0</span>)</h4>
+                <div class="table-scroll" style="max-height:380px; overflow:auto;">
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th>Branch / Station</th>
+                                <th>Brand</th>
+                                <th>Area</th>
+                                <th>Regular</th>
+                                <th>Premium</th>
+                                <th>Diesel</th>
+                                <th>Kerosene</th>
+                            </tr>
+                        </thead>
+                        <tbody id="adminForecastBranchBody">
+                            <tr><td colspan="7" style="text-align:center; color:var(--text-muted,#64748b);">Loading brand &amp; branch forecasts...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
     </div>
 
     <!-- ============================================================
-         PAGE 7: GENERATE REPORTS
+         PAGE 7: REPORTING MODULE (CHECKBOX PDF BUILDER & CSV EXPORT)
          ============================================================ -->
     <div id="pageReports" class="page">
         <div class="page-content">
-            <h1 class="greeting">Generate Reports</h1>
-            <p class="subtext">Download system data in CSV format</p>
+            <h1 class="greeting">Whole-System Reporting Module</h1>
+            <p class="subtext">Admin-only reporting hub compiling whole-system operations (Users, Riders, IoT Telemetry, Fuel Market, ARIMA Forecasts, and Audit Logs) into one customized PDF document.</p>
 
-            <div class="main-card">
-                <h3 class="card-title">Filter by Date (Optional)</h3>
-                <div class="form-col-2" style="margin-top:10px; margin-bottom:20px;">
+            <div class="main-card" style="margin-bottom:16px;">
+                <h3 class="card-title">1. Report Coverage Filter (Optional)</h3>
+                <p class="subtext-sm" style="margin-bottom:10px;">Select a date range to scope time-bound reports, or leave blank for all-time records.</p>
+                <div class="form-col-2" style="margin-top:8px;">
                     <div><label>Start Date</label><input type="date" id="reportStartDate" class="input-inline"></div>
                     <div><label>End Date</label><input type="date" id="reportEndDate" class="input-inline"></div>
                 </div>
+            </div>
 
-                <h3 class="card-title">Available Exports</h3>
-                <div style="display:grid; grid-template-columns:1fr; gap:12px; margin-top:15px;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-input); padding:16px; border-radius:8px; border:1px solid var(--border-light);">
-                        <div>
-                            <strong style="display:block; font-size:14px;">Registered Users</strong>
-                            <span style="font-size:12px; color:var(--text-muted);">Name, Email, Role, Date Joined</span>
-                        </div>
-                        <button class="btn-primary-green btn-sm" onclick="Admin.downloadReport('users')"><i class="fa-solid fa-download"></i> Export</button>
+            <div class="main-card" style="margin-bottom:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+                    <div>
+                        <h3 class="card-title" style="margin-bottom:2px;"><i class="fa-solid fa-file-pdf" style="color:#ef4444;"></i> 2. Choose Sections for Your PDF Report</h3>
+                        <p class="subtext-sm" style="margin:0;">Check one, several, or all sections below to compile them into <strong>one downloadable PDF file</strong>.</p>
                     </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" class="btn-ghost btn-sm" style="padding:6px 10px; font-size:12px;" onclick="Admin.setReportPresets('management')">MIS + Executive</button>
+                        <button type="button" class="btn-ghost btn-sm" style="padding:6px 10px; font-size:12px;" onclick="Admin.setReportPresets('all')">Select All</button>
+                        <button type="button" class="btn-ghost btn-sm" style="padding:6px 10px; font-size:12px;" onclick="Admin.setReportPresets('none')">Clear</button>
+                    </div>
+                </div>
 
-                    <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-input); padding:16px; border-radius:8px; border:1px solid var(--border-light);">
+                <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.6px; color:var(--text-muted); margin:12px 0 8px;">By Business Purpose (Management Reports)</div>
+                <div style="display:grid; grid-template-columns:1fr; gap:10px;">
+                    <label style="display:flex; align-items:flex-start; gap:12px; background:var(--bg-input); padding:14px; border-radius:8px; border:1px solid var(--border-light); cursor:pointer;">
+                        <input type="checkbox" class="report-module-chk" value="mis_report" checked onchange="Admin.updateReportSelectionUi()" style="width:19px; height:19px; margin-top:2px; accent-color:#22c55e; flex-shrink:0; cursor:pointer;">
                         <div>
-                            <strong style="display:block; font-size:14px;">Gas Stations & Prices</strong>
-                            <span style="font-size:12px; color:var(--text-muted);">Station details and current fuel prices</span>
+                            <strong style="display:block; font-size:14px;">Management Information System (MIS) Report</strong>
+                            <span style="font-size:12px; color:var(--text-muted);">Decision-support report covering station price benchmarks, brand averages, ARIMA market outlook, price request approval rate, IoT fleet, and rider telemetry efficiency.</span>
                         </div>
-                        <button class="btn-primary-green btn-sm" onclick="Admin.downloadReport('stations')"><i class="fa-solid fa-download"></i> Export</button>
-                    </div>
+                    </label>
 
-                    <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-input); padding:16px; border-radius:8px; border:1px solid var(--border-light);">
+                    <label style="display:flex; align-items:flex-start; gap:12px; background:var(--bg-input); padding:14px; border-radius:8px; border:1px solid var(--border-light); cursor:pointer;">
+                        <input type="checkbox" class="report-module-chk" value="executive_summary" checked onchange="Admin.updateReportSelectionUi()" style="width:19px; height:19px; margin-top:2px; accent-color:#22c55e; flex-shrink:0; cursor:pointer;">
                         <div>
-                            <strong style="display:block; font-size:14px;">Price Requests History</strong>
-                            <span style="font-size:12px; color:var(--text-muted);">All user suggestions, approved or declined</span>
+                            <strong style="display:block; font-size:14px;">Executive Summary / Summary Report</strong>
+                            <span style="font-size:12px; color:var(--text-muted);">High-level overview of system activities, user growth, telemetry volume, ML forecast throughput, acceptability scores, and performance KPIs.</span>
                         </div>
-                        <button class="btn-primary-green btn-sm" onclick="Admin.downloadReport('requests')"><i class="fa-solid fa-download"></i> Export</button>
+                    </label>
+
+                    <label style="display:flex; align-items:flex-start; gap:12px; background:var(--bg-input); padding:14px; border-radius:8px; border:1px solid var(--border-light); cursor:pointer;">
+                        <input type="checkbox" class="report-module-chk" value="audit_trail" onchange="Admin.updateReportSelectionUi()" style="width:19px; height:19px; margin-top:2px; accent-color:#22c55e; flex-shrink:0; cursor:pointer;">
+                        <div>
+                            <strong style="display:block; font-size:14px;">Audit Trail / System Activity Log</strong>
+                            <span style="font-size:12px; color:var(--text-muted);">Detailed chronological log of admin actions, rider system events, and pump price change ledger (who did what and when).</span>
+                        </div>
+                    </label>
+                </div>
+
+                <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.6px; color:var(--text-muted); margin:16px 0 8px;">By Functional Category (Data Export Tables)</div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+                    <label style="display:flex; align-items:flex-start; gap:10px; background:var(--bg-input); padding:12px; border-radius:8px; border:1px solid var(--border-light); cursor:pointer;">
+                        <input type="checkbox" class="report-module-chk" value="users" onchange="Admin.updateReportSelectionUi()" style="width:18px; height:18px; margin-top:2px; accent-color:#22c55e; flex-shrink:0; cursor:pointer;">
+                        <div>
+                            <strong style="display:block; font-size:13px;">Registered Users</strong>
+                            <span style="font-size:11px; color:var(--text-muted);">Accounts, roles, verification &amp; status</span>
+                        </div>
+                    </label>
+
+                    <label style="display:flex; align-items:flex-start; gap:10px; background:var(--bg-input); padding:12px; border-radius:8px; border:1px solid var(--border-light); cursor:pointer;">
+                        <input type="checkbox" class="report-module-chk" value="stations" onchange="Admin.updateReportSelectionUi()" style="width:18px; height:18px; margin-top:2px; accent-color:#22c55e; flex-shrink:0; cursor:pointer;">
+                        <div>
+                            <strong style="display:block; font-size:13px;">Gas Stations &amp; Prices</strong>
+                            <span style="font-size:11px; color:var(--text-muted);">Active stations, lock mode &amp; prices</span>
+                        </div>
+                    </label>
+
+                    <label style="display:flex; align-items:flex-start; gap:10px; background:var(--bg-input); padding:12px; border-radius:8px; border:1px solid var(--border-light); cursor:pointer;">
+                        <input type="checkbox" class="report-module-chk" value="requests" onchange="Admin.updateReportSelectionUi()" style="width:18px; height:18px; margin-top:2px; accent-color:#22c55e; flex-shrink:0; cursor:pointer;">
+                        <div>
+                            <strong style="display:block; font-size:13px;">Price Requests History</strong>
+                            <span style="font-size:11px; color:var(--text-muted);">User price submissions &amp; outcomes</span>
+                        </div>
+                    </label>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-top:16px; padding-top:14px; border-top:1px solid var(--border-light);">
+                    <div id="reportSelectionSummary" style="font-size:13px; color:var(--text-muted);">
+                        <strong>2 section(s)</strong> selected &mdash; exports into <strong>1 PDF file</strong>
                     </div>
+                    <button type="button" id="btnExportSelectedPdf" class="btn-primary-green" style="width:auto;" onclick="Admin.downloadSelectedPdfReport(this)">
+                        <i class="fa-solid fa-file-pdf"></i> Export PDF Report
+                    </button>
+                </div>
+            </div>
+
+            <div class="main-card">
+                <h3 class="card-title"><i class="fa-solid fa-file-csv" style="color:#3b82f6;"></i> Quick Spreadsheet Export (CSV)</h3>
+                <p class="subtext-sm" style="margin-bottom:12px;">Optional raw CSV downloads for spreadsheet analysis.</p>
+                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <button type="button" class="btn-ghost btn-sm" onclick="Admin.downloadReport('users')"><i class="fa-solid fa-download"></i> Registered Users CSV</button>
+                    <button type="button" class="btn-ghost btn-sm" onclick="Admin.downloadReport('stations')"><i class="fa-solid fa-download"></i> Gas Stations &amp; Prices CSV</button>
+                    <button type="button" class="btn-ghost btn-sm" onclick="Admin.downloadReport('requests')"><i class="fa-solid fa-download"></i> Price Requests CSV</button>
                 </div>
             </div>
         </div>
@@ -720,14 +999,19 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
 
 
     // ============================================================
-    // ADMIN PRICE FORECAST MANAGEMENT
-    // Uses api/admin/forecasts.php and the existing admin CSRF token.
+    // AUTOMATED ARIMA PRICE FORECAST MANAGEMENT
+    // Reads & auto-refreshes forecasts via api/admin/forecasts.php
+    // and api/admin/run_price_forecast.php (no manual input required).
     // ============================================================
     const adminForecastGroups = [
         { key: 'gasoline', prefix: 'forecastGasoline' },
         { key: 'diesel', prefix: 'forecastDiesel' },
         { key: 'kerosene', prefix: 'forecastKerosene' }
     ];
+
+    let cachedForecastData = null;
+    let autoArimaInFlight = false;
+    let autoArimaAttemptedThisLoad = false;
 
     function showAdminForecastMessage(message, type = 'success') {
         const box = document.getElementById('adminForecastMessage');
@@ -736,19 +1020,262 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
         box.className = 'forecast-admin-message show ' + type;
     }
 
-    function updateAdminForecastAmountState(group) {
-        const trend = document.getElementById(group.prefix + 'Trend');
-        const amount = document.getElementById(group.prefix + 'Amount');
-        if (!trend || !amount) return;
-        const stable = trend.value === 'STABLE';
-        amount.disabled = stable;
-        if (stable) amount.value = '0.00';
+    function fcEsc(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
     }
 
-    async function loadAdminForecasts() {
+    function renderAutoForecastCards(forecastsList) {
+        const byGroup = {};
+        (forecastsList || []).forEach(item => {
+            if (item && item.fuel_group) {
+                byGroup[String(item.fuel_group).toLowerCase()] = item;
+            }
+        });
+
+        adminForecastGroups.forEach(group => {
+            const item = byGroup[group.key] || null;
+            const badgeEl = document.getElementById(group.prefix + 'TrendBadge');
+            const dateEl = document.getElementById(group.prefix + 'DateText');
+            const statusEl = document.getElementById(group.prefix + 'StatusText');
+            const tr = item ? String(item.trend || 'STABLE').toUpperCase() : 'STABLE';
+            const isActive = item ? Number(item.is_active) === 1 : false;
+
+            if (badgeEl) {
+                if (!item) {
+                    badgeEl.className = 'fc-delta-flat';
+                    badgeEl.textContent = 'Awaiting Auto-Sync';
+                } else if (tr === 'INCREASE') {
+                    badgeEl.className = 'fc-delta-up';
+                    badgeEl.innerHTML = '<i class="fa-solid fa-arrow-trend-up"></i> INCREASE';
+                } else if (tr === 'DECREASE') {
+                    badgeEl.className = 'fc-delta-down';
+                    badgeEl.innerHTML = '<i class="fa-solid fa-arrow-trend-down"></i> DECREASE';
+                } else {
+                    badgeEl.className = 'fc-delta-flat';
+                    badgeEl.innerHTML = '<i class="fa-solid fa-minus"></i> STABLE';
+                }
+            }
+            if (dateEl) {
+                dateEl.textContent = (item && item.effective_date) ? item.effective_date : 'Auto-next rollout';
+            }
+            if (statusEl) {
+                if (!item) {
+                    statusEl.textContent = 'Pending ARIMA run';
+                    statusEl.style.color = '#d97706';
+                } else if (isActive) {
+                    statusEl.textContent = 'Auto-Published (Active)';
+                    statusEl.style.color = '#22c55e';
+                } else {
+                    statusEl.textContent = 'Inactive';
+                    statusEl.style.color = '#94a3b8';
+                }
+            }
+        });
+    }
+
+    function readLiveForecastGroupDeltas() {
+        const deltas = { gasoline: 0, diesel: 0, kerosene: 0 };
+        const trends = { gasoline: 'STABLE', diesel: 'STABLE', kerosene: 'STABLE' };
+        (cachedForecastData?.forecasts || []).forEach(item => {
+            const k = String(item.fuel_group || '').toLowerCase();
+            if (!Object.prototype.hasOwnProperty.call(trends, k)) return;
+            const active = Number(item.is_active) === 1;
+            const tr = String(item.trend || 'STABLE').toUpperCase();
+            trends[k] = active ? tr : 'STABLE';
+        });
+        return { deltas, trends };
+    }
+
+    function formatFcDeltaBadge(delta) {
+        if (!Number.isFinite(delta) || Math.abs(delta) < 0.005) {
+            return '<span class="fc-delta-flat">±₱0.00</span>';
+        }
+        const sign = delta > 0 ? '+' : '-';
+        const cls = delta > 0 ? 'fc-delta-up' : 'fc-delta-down';
+        return `<span class="${cls}">${sign}₱${Math.abs(delta).toFixed(2)}</span>`;
+    }
+
+    function renderForecastBreakdown() {
+        const brandGrid = document.getElementById('adminForecastBrandGrid');
+        const branchBody = document.getElementById('adminForecastBranchBody');
+        const shownCountEl = document.getElementById('fcBranchShownCount');
+        const summaryBadge = document.getElementById('fcBreakdownSummaryBadge');
+        if (!brandGrid || !branchBody || !cachedForecastData) return;
+
+        const branches = cachedForecastData.branch_forecasts || [];
+        const fuelTypes = cachedForecastData.fuel_types || [
+            { id: 1, key_name: 'regular', display_name: 'Regular' },
+            { id: 2, key_name: 'premium', display_name: 'Premium' },
+            { id: 3, key_name: 'diesel', display_name: 'Diesel' },
+            { id: 4, key_name: 'kerosene', display_name: 'Kerosene' }
+        ];
+
+        const brandFilter = (document.getElementById('fcBrandFilter')?.value || '').toLowerCase();
+        const areaFilter = (document.getElementById('fcAreaFilter')?.value || '').toLowerCase();
+        const searchQuery = (document.getElementById('fcBranchSearch')?.value || '').trim().toLowerCase();
+
+        const { deltas, trends } = readLiveForecastGroupDeltas();
+        const isDirectionOnly = true;
+        const groupForKey = (k) => (k === 'diesel' ? 'diesel' : (k === 'kerosene' ? 'kerosene' : 'gasoline'));
+
+        const formatTrendBadge = (tr) => {
+            if (tr === 'INCREASE') return '<span class="fc-delta-up">INCREASE</span>';
+            if (tr === 'DECREASE') return '<span class="fc-delta-down">DECREASE</span>';
+            return '<span class="fc-delta-flat">STABLE</span>';
+        };
+
+        const filteredBranches = branches.filter(b => {
+            if (brandFilter && (b.brand || '').toLowerCase() !== brandFilter) return false;
+            if (areaFilter && (b.area || '').toLowerCase() !== areaFilter) return false;
+            if (searchQuery) {
+                const hay = `${b.name || ''} ${b.brand || ''} ${b.area || ''} ${b.address || ''}`.toLowerCase();
+                if (!hay.includes(searchQuery)) return false;
+            }
+            return true;
+        });
+
+        // Recompute brand cards cleanly from filtered/live branches so form edits preview instantaneously
+        const brandBuckets = {};
+        filteredBranches.forEach(b => {
+            const brName = b.brand || 'Independent';
+            if (!brandBuckets[brName]) {
+                brandBuckets[brName] = { brand: brName, count: 0, areas: new Set(), sumsCur: {}, counts: {}, sumsFc: {} };
+            }
+            brandBuckets[brName].count += 1;
+            if (b.area) brandBuckets[brName].areas.add(b.area);
+
+            fuelTypes.forEach(ft => {
+                const fid = String(ft.id);
+                const cell = b.fuels?.[fid];
+                if (cell && cell.current_price !== null && cell.current_price !== undefined) {
+                    const cur = Number(cell.current_price);
+                    const gKey = groupForKey((ft.key_name || '').toLowerCase());
+                    const d = deltas[gKey] || 0;
+                    const proj = Math.max(10, Math.min(500, Number((cur + d).toFixed(2))));
+                    brandBuckets[brName].sumsCur[fid] = (brandBuckets[brName].sumsCur[fid] || 0) + cur;
+                    brandBuckets[brName].sumsFc[fid] = (brandBuckets[brName].sumsFc[fid] || 0) + proj;
+                    brandBuckets[brName].counts[fid] = (brandBuckets[brName].counts[fid] || 0) + 1;
+                }
+            });
+        });
+
+        const brandList = Object.values(brandBuckets).sort((a, b) => a.brand.localeCompare(b.brand));
+        if (!brandList.length) {
+            brandGrid.innerHTML = '<div style="grid-column:1/-1; color:var(--text-muted,#64748b); font-size:0.85rem;">No brands match the active filter.</div>';
+        } else {
+            brandGrid.innerHTML = brandList.map(bk => {
+                const areaList = Array.from(bk.areas).slice(0, 3).join(', ') + (bk.areas.size > 3 ? '…' : '');
+                const rowsHtml = fuelTypes.map(ft => {
+                    const fid = String(ft.id);
+                    const cnt = bk.counts[fid] || 0;
+                    const gKey = groupForKey((ft.key_name || '').toLowerCase());
+                    const d = deltas[gKey] || 0;
+                    if (!cnt) {
+                        return `<div class="fc-fuel-row"><span>${fcEsc(ft.display_name)}</span><span class="fc-delta-flat">No price data</span></div>`;
+                    }
+                    const avgCur = bk.sumsCur[fid] / cnt;
+                    const avgFc = bk.sumsFc[fid] / cnt;
+                    const tr = trends[gKey] || 'STABLE';
+                    if (isDirectionOnly) {
+                        return `<div class="fc-fuel-row">
+                            <span>${fcEsc(ft.display_name)} (Avg ₱${avgCur.toFixed(2)})</span>
+                            <span>${formatTrendBadge(tr)}</span>
+                        </div>`;
+                    }
+                    return `<div class="fc-fuel-row">
+                        <span>${fcEsc(ft.display_name)}</span>
+                        <span>₱${avgCur.toFixed(2)} &rarr; <strong>₱${avgFc.toFixed(2)}</strong> ${formatFcDeltaBadge(d)}</span>
+                    </div>`;
+                }).join('');
+                return `<div class="fc-brand-card">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                        <strong style="font-size:0.95rem;">${fcEsc(bk.brand)}</strong>
+                        <span class="hybrid-pill">${bk.count} branch${bk.count === 1 ? '' : 'es'}</span>
+                    </div>
+                    <div style="font-size:0.75rem; color:var(--text-muted,#64748b); margin-bottom:6px;">${fcEsc(areaList || 'Cebu')}</div>
+                    ${rowsHtml}
+                </div>`;
+            }).join('');
+        }
+
+        if (shownCountEl) shownCountEl.textContent = String(filteredBranches.length);
+        if (summaryBadge) {
+            if (isDirectionOnly) {
+                summaryBadge.textContent = `${brandList.length} brand(s) · ${filteredBranches.length} branch(es) | Direction Only: Gas ${trends.gasoline}, Diesel ${trends.diesel}, Kerosene ${trends.kerosene}`;
+            } else {
+                summaryBadge.textContent = `${brandList.length} brand(s) · ${filteredBranches.length} branch(es) | Gas ${formatFcDeltaBadge(deltas.gasoline).replace(/<[^>]+>/g, '')}, Diesel ${formatFcDeltaBadge(deltas.diesel).replace(/<[^>]+>/g, '')}, Kerosene ${formatFcDeltaBadge(deltas.kerosene).replace(/<[^>]+>/g, '')}`;
+            }
+        }
+
+        if (!filteredBranches.length) {
+            branchBody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-muted,#64748b);">No matching branches found.</td></tr>';
+            return;
+        }
+
+        const keyOrder = ['regular', 'premium', 'diesel', 'kerosene'];
+        const ftByKey = {};
+        fuelTypes.forEach(ft => { ftByKey[(ft.key_name || '').toLowerCase()] = ft; });
+
+        branchBody.innerHTML = filteredBranches.map(b => {
+            const cellsHtml = keyOrder.map(k => {
+                const ft = ftByKey[k];
+                if (!ft) return '<td>—</td>';
+                const cell = b.fuels?.[String(ft.id)];
+                if (!cell || cell.current_price === null || cell.current_price === undefined) {
+                    return '<td style="color:var(--text-muted,#64748b);">—</td>';
+                }
+                const cur = Number(cell.current_price);
+                const gKey = groupForKey(k);
+                const d = deltas[gKey] || 0;
+                const tr = trends[gKey] || 'STABLE';
+                if (isDirectionOnly) {
+                    return `<td>
+                        <div style="font-weight:700;">₱${cur.toFixed(2)}</div>
+                        <div style="font-size:0.72rem;">${formatTrendBadge(tr)}</div>
+                    </td>`;
+                }
+                const proj = Math.max(10, Math.min(500, Number((cur + d).toFixed(2))));
+                return `<td>
+                    <div style="font-weight:700;">₱${proj.toFixed(2)}</div>
+                    <div style="font-size:0.72rem; color:var(--text-muted,#64748b);">Now ₱${cur.toFixed(2)} (${formatFcDeltaBadge(d)})</div>
+                </td>`;
+            }).join('');
+
+            return `<tr>
+                <td><strong>${fcEsc(b.name)}</strong></td>
+                <td><span class="hybrid-pill">${fcEsc(b.brand)}</span></td>
+                <td>${fcEsc(b.area)}</td>
+                ${cellsHtml}
+            </tr>`;
+        }).join('');
+    }
+
+    function populateForecastBreakdownFilters(data) {
+        const brandSel = document.getElementById('fcBrandFilter');
+        const areaSel = document.getElementById('fcAreaFilter');
+        if (brandSel) {
+            const prev = brandSel.value;
+            const brands = (data.brand_forecasts || []).map(x => x.brand).filter(Boolean);
+            brandSel.innerHTML = '<option value="">All Brands</option>' + brands.map(br => `<option value="${fcEsc(br)}">${fcEsc(br)}</option>`).join('');
+            if (prev && brands.includes(prev)) brandSel.value = prev;
+        }
+        if (areaSel) {
+            const prev = areaSel.value;
+            const areas = data.areas || [];
+            areaSel.innerHTML = '<option value="">All Areas</option>' + areas.map(ar => `<option value="${fcEsc(ar)}">${fcEsc(ar)}</option>`).join('');
+            if (prev && areas.includes(prev)) areaSel.value = prev;
+        }
+    }
+
+    async function loadAdminForecasts(skipAutoTrigger = false) {
         const message = document.getElementById('adminForecastMessage');
+        const freshEl = document.getElementById('adminForecastFreshnessStatus');
         try {
-            const response = await fetch('api/admin/forecasts.php', {
+            const response = await fetch('api/admin/forecasts.php?_t=' + Date.now(), {
                 method: 'GET',
                 credentials: 'same-origin',
                 cache: 'no-store',
@@ -759,31 +1286,50 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
                 throw new Error(data.message || 'Unable to load forecasts.');
             }
 
-            (data.forecasts || []).forEach(item => {
-                const group = adminForecastGroups.find(g => g.key === item.fuel_group);
-                if (!group) return;
-                document.getElementById(group.prefix + 'Amount').value = Number(item.amount).toFixed(2);
-                document.getElementById(group.prefix + 'Trend').value = item.trend;
-                document.getElementById(group.prefix + 'Date').value = item.effective_date || '';
-                document.getElementById(group.prefix + 'Active').checked = Number(item.is_active) === 1;
-                updateAdminForecastAmountState(group);
-            });
+            cachedForecastData = data;
+            renderAutoForecastCards(data.forecasts || []);
+            populateForecastBreakdownFilters(data);
+            renderForecastBreakdown();
 
             const timestamps = (data.forecasts || []).map(item => item.updated_at).filter(Boolean).sort();
-            document.getElementById('adminForecastLastUpdated').textContent = timestamps.length ? timestamps[timestamps.length - 1] : 'Not saved yet';
-            if (message) message.className = 'forecast-admin-message';
+            document.getElementById('adminForecastLastUpdated').textContent = timestamps.length ? timestamps[timestamps.length - 1] : 'Not synced yet';
+            if (freshEl) {
+                freshEl.textContent = data.needs_auto_refresh
+                    ? 'Stale / missing — auto-updating via ARIMA...'
+                    : 'Up to date (Auto ARIMA active)';
+                freshEl.style.color = data.needs_auto_refresh ? '#d97706' : '#22c55e';
+            }
+            if (message && !skipAutoTrigger) message.className = 'forecast-admin-message';
+
+            if (!skipAutoTrigger && data.needs_auto_refresh && !autoArimaAttemptedThisLoad && !autoArimaInFlight) {
+                autoArimaAttemptedThisLoad = true;
+                runAdminArimaForecast(true);
+            }
         } catch (error) {
             console.error('Admin forecast load error:', error);
             showAdminForecastMessage(error.message || 'Unable to load forecasts.', 'error');
         }
     }
 
-    async function runAdminArimaForecast() {
+    document.getElementById('fcBrandFilter')?.addEventListener('change', renderForecastBreakdown);
+    document.getElementById('fcAreaFilter')?.addEventListener('change', renderForecastBreakdown);
+    document.getElementById('fcBranchSearch')?.addEventListener('input', renderForecastBreakdown);
+
+    async function runAdminArimaForecast(isAuto = false) {
+        if (autoArimaInFlight) return;
+        autoArimaInFlight = true;
         const btn = document.getElementById('runArimaForecastBtn');
+        const freshEl = document.getElementById('adminForecastFreshnessStatus');
         const originalHTML = btn ? btn.innerHTML : '';
         if (btn) {
             btn.disabled = true;
-            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Running ARIMA...';
+            btn.innerHTML = isAuto
+                ? '<i class="fa-solid fa-spinner fa-spin"></i> Auto-Updating ARIMA...'
+                : '<i class="fa-solid fa-spinner fa-spin"></i> Running ARIMA...';
+        }
+        if (freshEl) {
+            freshEl.textContent = 'Running Render ARIMA forecast...';
+            freshEl.style.color = '#3b82f6';
         }
         try {
             const response = await fetch('api/admin/run_price_forecast.php', {
@@ -798,96 +1344,28 @@ $adminName = $_SESSION['user_name'] ?? 'Admin';
             if (!response.ok || !data.success) {
                 throw new Error(data.message || 'Unable to run ARIMA forecast.');
             }
-            await loadAdminForecasts();
-            showAdminForecastMessage(data.message || 'ARIMA forecast updated.', 'success');
+            await loadAdminForecasts(true);
+            showAdminForecastMessage(data.message || 'Automated ARIMA forecast updated.', 'success');
         } catch (error) {
             console.error('Admin ARIMA forecast error:', error);
+            if (freshEl) {
+                freshEl.textContent = isAuto ? 'Using last saved ARIMA (Render waking/offline)' : 'Sync failed';
+                freshEl.style.color = '#d97706';
+            }
             showAdminForecastMessage(error.message || 'Unable to run ARIMA forecast.', 'error');
         } finally {
+            autoArimaInFlight = false;
             if (btn) {
                 btn.disabled = false;
-                btn.innerHTML = originalHTML;
+                btn.innerHTML = originalHTML || '<i class="fa-solid fa-wand-magic-sparkles"></i> Sync ARIMA Now';
             }
         }
     }
 
-    adminForecastGroups.forEach(group => {
-        const trend = document.getElementById(group.prefix + 'Trend');
-        if (trend) trend.addEventListener('change', () => updateAdminForecastAmountState(group));
-    });
-
-    const adminForecastForm = document.getElementById('adminForecastForm');
-    if (adminForecastForm) {
-        adminForecastForm.addEventListener('submit', async function(event) {
-            event.preventDefault();
-            const button = document.getElementById('saveAdminForecastBtn');
-            const originalHTML = button.innerHTML;
-            const forecasts = [];
-
-            for (const group of adminForecastGroups) {
-                const amountInput = document.getElementById(group.prefix + 'Amount');
-                const trendInput = document.getElementById(group.prefix + 'Trend');
-                const dateInput = document.getElementById(group.prefix + 'Date');
-                const activeInput = document.getElementById(group.prefix + 'Active');
-                const amount = Number(amountInput.value);
-
-                if (!Number.isFinite(amount) || amount < 0 || amount > 999999.99) {
-                    showAdminForecastMessage('Enter a valid amount for ' + group.key + '.', 'error');
-                    amountInput.focus();
-                    return;
-                }
-                if (!dateInput.value) {
-                    showAdminForecastMessage('Choose an effective date for ' + group.key + '.', 'error');
-                    dateInput.focus();
-                    return;
-                }
-                if (trendInput.value === 'STABLE' && amount !== 0) {
-                    showAdminForecastMessage('Stable forecasts must have a zero amount.', 'error');
-                    amountInput.focus();
-                    return;
-                }
-
-                forecasts.push({
-                    fuel_group: group.key,
-                    trend: trendInput.value,
-                    amount: amount,
-                    effective_date: dateInput.value,
-                    is_active: activeInput.checked ? 1 : 0
-                });
-            }
-
-            button.disabled = true;
-            button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
-
-            try {
-                const response = await fetch('api/admin/forecasts.php', {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json',
-                        'X-CSRF-Token': window.ADMIN_CSRF || document.getElementById('csrfToken').value
-                    },
-                    body: JSON.stringify({ forecasts })
-                });
-                const data = await response.json();
-                if (!response.ok || !data.success) {
-                    throw new Error(data.message || 'Unable to save forecasts.');
-                }
-                showAdminForecastMessage(data.message || 'All forecasts saved successfully.', 'success');
-                await loadAdminForecasts();
-                showAdminForecastMessage(data.message || 'All forecasts saved successfully.', 'success');
-            } catch (error) {
-                console.error('Admin forecast save error:', error);
-                showAdminForecastMessage(error.message || 'Unable to save forecasts.', 'error');
-            } finally {
-                button.disabled = false;
-                button.innerHTML = originalHTML;
-            }
-        });
-    }
-
 </script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+<script src="assets/js/pdf_reports.js?v=<?= @filemtime(__DIR__ . '/FrontEnd/assets/js/pdf_reports.js') ?: 1 ?>"></script>
 <script src="assets/js/admin.js?v=<?= @filemtime(__DIR__ . '/FrontEnd/assets/js/admin.js') ?: 1 ?>"></script>
 <script src="assets/js/notifications.js"></script>
 <script src="assets/js/admin_users_crud.js"></script>

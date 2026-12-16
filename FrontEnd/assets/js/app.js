@@ -27,28 +27,36 @@
         menuOverlay.classList.toggle('active');
     }
 
+    function closeMenu() {
+        if(!sideMenu) return;
+        sideMenu.classList.remove('open');
+        if (menuOverlay) menuOverlay.classList.remove('active');
+    }
+
+    window.navigateToPage = function(targetId) {
+        if (!targetId) return;
+        pages.forEach(p => p.classList.remove('active'));
+        const targetPage = document.getElementById(targetId);
+        if (targetPage) targetPage.classList.add('active');
+
+        menuItems.forEach(b => b.classList.toggle('active', b.dataset.target === targetId));
+        closeMenu();
+
+        if (targetId === 'mapPage' && typeof window.initMapOnDemand === 'function') {
+            setTimeout(window.initMapOnDemand, 300);
+        }
+        if (targetId === 'ifuelmoNavPage' && typeof window.initIFuelMoNavOnDemand === 'function') {
+            setTimeout(window.initIFuelMoNavOnDemand, 150);
+        }
+        window.dispatchEvent(new CustomEvent('ifuelmo:pagechange', { detail: { targetId } }));
+    };
+
     if (menuToggle) menuToggle.addEventListener('click', toggleMenu);
     if (menuOverlay) menuOverlay.addEventListener('click', toggleMenu);
 
     menuItems.forEach(btn => {
         btn.addEventListener('click', () => {
-            pages.forEach(p => p.classList.remove('active'));
-            const targetId = btn.dataset.target;
-            const targetPage = document.getElementById(targetId);
-            if (targetPage) targetPage.classList.add('active');
-
-            menuItems.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-
-            toggleMenu();
-
-            if (targetId === 'mapPage' && typeof window.initMapOnDemand === 'function') {
-                setTimeout(window.initMapOnDemand, 300);
-            }
-            if (targetId === 'ifuelmoNavPage' && typeof window.initIFuelMoNavOnDemand === 'function') {
-                setTimeout(window.initIFuelMoNavOnDemand, 150);
-            }
-            window.dispatchEvent(new CustomEvent('ifuelmo:pagechange', { detail: { targetId } }));
+            window.navigateToPage(btn.dataset.target);
         });
     });
 

@@ -31,7 +31,7 @@
         modal.style.cssText = `position:fixed;inset:0;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;z-index:999999;padding:20px;`;
         modal.innerHTML = `
             <div style="background:#1c2333;border:2px solid #22c55e;border-radius:16px;max-width:380px;width:100%;padding:28px;box-shadow:0 12px 40px rgba(0,0,0,0.8);color:#fff;font-family:inherit;text-align:center;">
-                <div style="font-size:56px;margin-bottom:12px;">📍</div>
+                <div style="font-size:48px;margin-bottom:12px;color:#1fa855;"><i class="fa-solid fa-location-dot"></i></div>
                 <h2 style="margin:0 0 8px;font-size:22px;color:#22c55e;">You have arrived!</h2>
                 <p style="margin:0 0 20px;font-size:14px;color:#c9d1dc;line-height:1.5;">
                     You're at <strong>${stationName}</strong>.<br>Time to refuel your IFUEL-MO motorcycle.

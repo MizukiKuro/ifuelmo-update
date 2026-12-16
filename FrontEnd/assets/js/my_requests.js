@@ -60,7 +60,7 @@
                         ? `<div class="req-comment" style="color:#ef4444;">Reason: ${escapeHtml(r.decline_reason)}</div>`
                         : ''}
                     ${r.status === 'approved'
-                        ? `<div class="req-comment" style="color:#22c55e;">✓ Approved ${fmtDate(r.reviewed_at)}</div>`
+                        ? `<div class="req-comment" style="color:#1fa855;"><i class="fa-solid fa-circle-check"></i> Approved ${fmtDate(r.reviewed_at)}</div>`
                         : ''}
                 </div>
             `).join('');

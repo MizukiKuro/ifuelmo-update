@@ -190,7 +190,7 @@
             <div style="background:#0f1922;border:1px solid ${badgeColor};border-radius:10px;padding:14px;">
                 <div style="font-size:11px;font-weight:700;color:${badgeColor};letter-spacing:1px;margin-bottom:8px;">${badgeLabel}</div>
                 <div style="font-size:16px;font-weight:700;color:#fff;margin-bottom:6px;">${escapeHtml(station.name || 'Gas Station')}</div>
-                <div style="font-size:13px;color:#c9d1dc;">📍 ${station._dist.toFixed(2)} km away (~${etaMin} min ride) · ${priceStr}</div>
+                <div style="font-size:13px;color:#c9d1dc;"><i class="fa-solid fa-location-dot" style="color:${badgeColor};margin-right:4px;"></i> ${station._dist.toFixed(2)} km away (~${etaMin} min ride) · ${priceStr}</div>
                 <div style="margin-top:10px;padding-top:10px;border-top:1px solid #2d3348;font-size:12px;color:#8b92a5;line-height:1.6;">
                     <span style="color:${badgeColor}; font-style:italic;">"${reason}"</span><br><br>
                     Fill: ${station._litersNeeded.toFixed(2)} L · Travel: ${station._litersToReach.toFixed(2)} L<br>

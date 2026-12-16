@@ -66,17 +66,17 @@
                     trendDiv.style.display = 'block';
                     
                     if (td.trend === 'INCREASE') {
-                        trendDiv.innerHTML = `📈 Price Trend: Increasing`;
+                        trendDiv.innerHTML = `<i class="fa-solid fa-arrow-trend-up"></i> Price Trend: Increasing`;
                         trendDiv.style.background = 'rgba(239, 68, 68, 0.15)';
                         trendDiv.style.color = '#ef4444';
                         trendDiv.style.border = '1px solid #ef4444';
                     } else if (td.trend === 'DECREASE') {
-                        trendDiv.innerHTML = `📉 Price Trend: Decreasing`;
+                        trendDiv.innerHTML = `<i class="fa-solid fa-arrow-trend-down"></i> Price Trend: Decreasing`;
                         trendDiv.style.background = 'rgba(34, 197, 94, 0.15)';
                         trendDiv.style.color = '#22c55e';
                         trendDiv.style.border = '1px solid #22c55e';
                     } else {
-                        trendDiv.innerHTML = `➖ Price Trend: Stable`;
+                        trendDiv.innerHTML = `<i class="fa-solid fa-minus"></i> Price Trend: Stable`;
                         trendDiv.style.background = 'rgba(139, 146, 165, 0.15)';
                         trendDiv.style.color = '#8b92a5';
                         trendDiv.style.border = '1px solid #8b92a5';

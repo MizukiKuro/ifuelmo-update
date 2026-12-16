@@ -17,8 +17,8 @@ if (!isset($_SESSION['user_id'])) {
 $userId = (int)$_SESSION['user_id'];
 $input = json_decode(file_get_contents('php://input'), true);
 $routeCoords = $input['route'] ?? []; // Array of [lat, lng]
-$reqCorridor = isset($input['corridor_km']) && is_numeric($input['corridor_km']) ? (float)$input['corridor_km'] : 1.0;
-$detourRadiusKm = max(0.25, min(5.0, $reqCorridor)); // Default 1.0 km corridor along route
+$reqCorridor = isset($input['corridor_km']) && is_numeric($input['corridor_km']) ? (float)$input['corridor_km'] : 0.2;
+$detourRadiusKm = max(0.05, min(1.5, $reqCorridor)); // Default 200 m strictly along planned route
 
 if (empty($routeCoords) || count($routeCoords) < 2) {
     echo json_encode(['success' => false, 'message' => 'Invalid route data.']);
@@ -118,8 +118,7 @@ try {
         $cumulativeDistances[] = $totalDist;
     }
 
-    $startPt = $routeCoords[0];
-    $endPt   = $routeCoords[count($routeCoords) - 1];
+    $lastSegIdx = max(0, count($routeCoords) - 2);
 
     $stationsAlongRoute = [];
     foreach ($stations as $station) {
@@ -128,18 +127,12 @@ try {
         $sLng = (float)$station['lng'];
 
         $routeData = getRouteDistanceAndProgress($sLat, $sLng, $routeCoords, $cumulativeDistances);
-        $distStartDirect = haversine($startPt[0], $startPt[1], $sLat, $sLng);
-        $distEndDirect   = haversine($endPt[0], $endPt[1], $sLat, $sLng);
+        $isBehindStart = ($routeData['seg_index'] === 0 && $routeData['t'] <= 0.0001 && $routeData['detour_km'] > 0.06);
+        $isPastEnd     = ($routeData['seg_index'] === $lastSegIdx && $routeData['t'] >= 0.9999 && $routeData['detour_km'] > 0.06);
 
-        // Include station if within corridor of the route OR within corridor radius of start/end
-        $effectiveDetourKm = min($routeData['detour_km'], $distStartDirect, $distEndDirect);
-        if ($effectiveDetourKm <= $detourRadiusKm) {
+        // Only include stations strictly along the planned route (exclude stations behind start or past destination)
+        if (!$isBehindStart && !$isPastEnd && $routeData['detour_km'] <= $detourRadiusKm) {
             $distFromStart = $routeData['distance_from_start'];
-            if ($distStartDirect < $routeData['detour_km']) {
-                $distFromStart = $distStartDirect;
-            } elseif ($distEndDirect < $routeData['detour_km']) {
-                $distFromStart = $totalDist + $distEndDirect;
-            }
 
             $stationPrices = $pricesByStation[$sid] ?? [];
             $selectedPrice = null;
@@ -170,7 +163,7 @@ try {
                 'price' => (float)$p['price'],
             ], $stationPrices);
             $station['distance_from_start'] = round($distFromStart, 2);
-            $station['distance_from_route'] = round($routeData['detour_km'], 2);
+            $station['distance_from_route'] = round($routeData['detour_km'], 3);
             $station['eta_minutes'] = max(1, (int)round(($distFromStart / max(1.0, $avgSpeedKmh)) * 60));
             $station['reachable'] = ($distFromStart <= $maxSafeRangeKm);
             $stationsAlongRoute[] = $station;
@@ -265,6 +258,8 @@ function getRouteDistanceAndProgress($lat, $lng, $route, $cumulativeDistances)
 {
     $minDistance = PHP_FLOAT_MAX;
     $distFromStart = 0.0;
+    $bestSegIdx = 0;
+    $bestT = 0.0;
 
     for ($i = 0; $i < count($route) - 1; $i++) {
         $p1 = $route[$i];
@@ -273,23 +268,30 @@ function getRouteDistanceAndProgress($lat, $lng, $route, $cumulativeDistances)
         $seg = distanceToSegment($lat, $lng, $p1[0], $p1[1], $p2[0], $p2[1]);
         if ($seg['dist_km'] < $minDistance) {
             $minDistance = $seg['dist_km'];
+            $bestSegIdx = $i;
+            $bestT = $seg['t'];
             $segLen = max(0.0, $cumulativeDistances[$i + 1] - $cumulativeDistances[$i]);
             $distFromStart = $cumulativeDistances[$i] + ($seg['t'] * $segLen);
         }
     }
-    return ['detour_km' => $minDistance, 'distance_from_start' => $distFromStart];
+    return [
+        'detour_km'           => $minDistance,
+        'distance_from_start' => $distFromStart,
+        'seg_index'           => $bestSegIdx,
+        't'                   => $bestT,
+    ];
 }
 
 function distanceToSegment($pLat, $pLng, $lat1, $lng1, $lat2, $lng2)
 {
-    $R = 6371.0;
     $toRad = fn($d) => $d * M_PI / 180.0;
+    $cosRef = cos($toRad($pLat));
 
-    $x = $toRad($pLng) * cos($toRad($pLat));
-    $y = $toRad($pLat);
-    $x1 = $toRad($lng1) * cos($toRad($lat1));
+    $x  = $toRad($pLng) * $cosRef;
+    $y  = $toRad($pLat);
+    $x1 = $toRad($lng1) * $cosRef;
     $y1 = $toRad($lat1);
-    $x2 = $toRad($lng2) * cos($toRad($lat2));
+    $x2 = $toRad($lng2) * $cosRef;
     $y2 = $toRad($lat2);
 
     $dx = $x2 - $x1;
@@ -297,7 +299,7 @@ function distanceToSegment($pLat, $pLng, $lat1, $lng1, $lat2, $lng2)
 
     if ($dx == 0.0 && $dy == 0.0) {
         return [
-            'dist_km' => sqrt(($x - $x1) ** 2 + ($y - $y1) ** 2) * $R,
+            'dist_km' => haversine($pLat, $pLng, $lat1, $lng1),
             't'       => 0.0,
         ];
     }
@@ -305,11 +307,11 @@ function distanceToSegment($pLat, $pLng, $lat1, $lng1, $lat2, $lng2)
     $t = (($x - $x1) * $dx + ($y - $y1) * $dy) / ($dx * $dx + $dy * $dy);
     $t = max(0.0, min(1.0, $t));
 
-    $projX = $x1 + $t * $dx;
-    $projY = $y1 + $t * $dy;
+    $projLat = $lat1 + $t * ($lat2 - $lat1);
+    $projLng = $lng1 + $t * ($lng2 - $lng1);
 
     return [
-        'dist_km' => sqrt(($x - $projX) ** 2 + ($y - $projY) ** 2) * $R,
+        'dist_km' => haversine($pLat, $pLng, $projLat, $projLng),
         't'       => $t,
     ];
 }

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IFUEL-MO — Before vs After Design Comparison</title>
+  <style>
+    body { margin: 0; font-family: 'IBM Plex Sans', system-ui, sans-serif; background: #121417; color: #f2f4f7; padding: 24px; }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    p.sub { color: #9aa3af; font-size: 13px; margin: 0 0 24px; }
+    .pair { background: #1b1e23; border: 1px solid #2e333b; border-radius: 12px; padding: 16px; margin-bottom: 22px; }
+    .pair h2 { font-size: 15px; margin: 0 0 12px; color: #1fa855; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .col span { display: block; font-size: 11px; color: #9aa3af; margin-bottom: 6px; font-weight: 600; }
+    .col img { width: 100%; border-radius: 8px; border: 1px solid #2e333b; display: block; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>IFUEL-MO — Before vs After Visual Comparison</h1>
+  <p class="sub">Reference spec: DESIGN.md · Flat rider-app palette, IBM Plex Sans + Mono, specific headline, Font Awesome icons, zero purple/gradients/blur.</p>
+  <div id="list"></div>
+  <script>
+    const shots = [
+      ['01_login_desktop', 'Login — Desktop (1366×860)'],
+      ['02_login_mobile', 'Login — Mobile (390×844)'],
+      ['03_rider_dashboard_desktop', 'Rider Dashboard — Desktop'],
+      ['04_rider_consumption_desktop', 'Rider Fuel Consumption — Desktop'],
+      ['05_rider_priceTrends_desktop', 'Rider Price Trends — Desktop'],
+      ['06_rider_map_desktop', 'Rider Gas Station Finder — Desktop'],
+      ['07_rider_ifuelmoNav_desktop', 'Rider iFuelMo LIVE Navigation — Desktop'],
+      ['08_rider_myRequests_desktop', 'Rider My Price Requests — Desktop'],
+      ['09_rider_settings_desktop', 'Rider Settings — Desktop'],
+      ['10_rider_dashboard_mobile', 'Rider Dashboard — Mobile'],
+      ['11_rider_map_mobile', 'Rider Gas Station Finder — Mobile'],
+      ['12_admin_Dashboard_desktop', 'Admin Dashboard — Desktop'],
+      ['13_admin_Accounts_desktop', 'Admin Account Management — Desktop'],
+      ['14_admin_Devices_desktop', 'Admin IoT Devices — Desktop'],
+      ['15_admin_Stations_desktop', 'Admin Station Management — Desktop'],
+      ['16_admin_Prices_desktop', 'Admin Fuel Prices — Desktop'],
+      ['17_admin_Requests_desktop', 'Admin Price Requests — Desktop'],
+      ['18_admin_Forecast_desktop', 'Admin Price Forecast — Desktop'],
+      ['19_admin_Reports_desktop', 'Admin Reports — Desktop'],
+      ['20_admin_Settings_desktop', 'Admin Settings — Desktop'],
+      ['21_admin_Dashboard_mobile', 'Admin Dashboard — Mobile']
+    ];
+    const el = document.getElementById('list');
+    el.innerHTML = shots.map(([id, label]) => `
+      <section class="pair">
+        <h2>${label}</h2>
+        <div class="grid">
+          <div class="col"><span>BEFORE</span><img src="before/${id}.png" loading="lazy" alt="Before ${label}"></div>
+          <div class="col"><span>AFTER</span><img src="after/${id}.png" loading="lazy" alt="After ${label}"></div>
+        </div>
+      </section>
+    `).join('');
+  </script>
+</body>
+</html>

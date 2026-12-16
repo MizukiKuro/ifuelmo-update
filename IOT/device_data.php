@@ -64,12 +64,24 @@ try {
         throw new Exception('Invalid ThingSpeak response.');
     }
 
+    $alertMode = 'hybrid';
+    try {
+        $modeStmt = $pdo->prepare("SELECT value FROM settings WHERE key_name = ? LIMIT 1");
+        $modeStmt->execute(['alert_mode_u' . (int)$_SESSION['user_id']]);
+        $mv = strtolower(trim((string)($modeStmt->fetchColumn() ?: 'hybrid')));
+        if (in_array($mv, ['hybrid', 'auto', 'manual'], true)) {
+            $alertMode = $mv;
+        }
+    } catch (Throwable $ignore) {
+    }
+
     // Augment with our metadata
     $data['_device'] = [
         'id'                  => (int)$device['id'],
         'device_id'           => $device['device_id'],
         'channel_id'          => $device['data_channel_id'],
         'alert_threshold_pct' => (float)$device['alert_threshold_pct'],
+        'alert_mode'          => $alertMode,
         'tank_liters'         => $tankLiters,
     ];
 

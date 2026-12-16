@@ -17,7 +17,8 @@
     let watchId = null;
     let locPollTimer = null;
     let lastLocFixTs = 0;
-    let allStations = []; 
+    let allStations = [];
+    let stationMarkers = {};
     let currentBrand = 'all';
     let currentFuelFilter = 'auto';
     let searchTerm = '';
@@ -32,6 +33,10 @@
                   Math.sin(dLon / 2) * Math.sin(dLon / 2);
         const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
         return R * c;
+    }
+
+    function escMapHtml(str) {
+        return String(str == null ? '' : str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
     function formatPrice(p) {
@@ -270,10 +275,34 @@
         }
     }
 
+    window.focusStationInFinder = function (stationId) {
+        const entry = stationMarkers[stationId];
+        if (!entry || !map) return;
+        const { marker, station } = entry;
+        document.querySelectorAll('#stationCardList .station-card').forEach(c => {
+            c.classList.toggle('is-selected', Number(c.dataset.stationId) === Number(stationId));
+        });
+        document.getElementById('mapPage')?.scrollTo({ top: 0, behavior: 'smooth' });
+        map.flyTo([station.lat, station.lng], 16, { duration: 0.45 });
+        setTimeout(() => {
+            try { marker.openPopup(); } catch (e) {}
+        }, 350);
+    };
+
+    window.toggleCardDriveMenu = function (btnEl, event) {
+        if (event) event.stopPropagation();
+        const menu = btnEl?.nextElementSibling;
+        if (!menu) return;
+        const isOpen = menu.style.display === 'block';
+        document.querySelectorAll('#stationCardList .station-drive-menu').forEach(m => { m.style.display = 'none'; });
+        menu.style.display = isOpen ? 'none' : 'block';
+    };
+
     // ---------- Render & Filter ----------
     function renderStations() {
         if (!markersLayer) return;
         markersLayer.clearLayers();
+        stationMarkers = {};
         const cardList = document.getElementById('stationCardList');
         if (!cardList) return;
         cardList.innerHTML = '';
@@ -332,6 +361,9 @@
         filtered.forEach(station => {
             const best = cheapestPrice(station);
             const distKm = station.distance_km;
+            const safeName = escMapHtml(station.name);
+            const safeBrand = escMapHtml(station.brand || '');
+            const safeJsName = String(station.name || 'Gas Station').replace(/['"\\<>]/g, '');
 
             const icon = L.divIcon({
                 html: `<div style="background:#22c55e;width:18px;height:18px;border-radius:50%;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;"><i class="fas fa-gas-pump" style="font-size:9px;color:#fff;"></i></div>`,
@@ -340,12 +372,12 @@
 
             const popupHtml = `
                 <div style="text-align:center; padding:6px; min-width:200px;">
-                    <strong style="display:block; margin-bottom:4px; font-size:14px;">${station.name}</strong>
-                    ${station.brand ? `<div style="font-size:11px; color:#8b92a5; margin-bottom:6px;">${station.brand}</div>` : ''}
+                    <strong style="display:block; margin-bottom:4px; font-size:14px;">${safeName}</strong>
+                    ${safeBrand ? `<div style="font-size:11px; color:#8b92a5; margin-bottom:6px;">${safeBrand}</div>` : ''}
                     ${station.prices && station.prices.length
                         ? station.prices.map(p => `
                             <div style="display:flex; justify-content:space-between; font-size:12px; margin:3px 0;">
-                                <span>${p.label}</span>
+                                <span>${escMapHtml(p.label)}</span>
                                 <strong style="color:#22c55e;">₱${Number(p.price).toFixed(2)}</strong>
                             </div>`).join('')
                         : '<div style="font-size:11px; color:#8b92a5;">No prices yet</div>'}
@@ -358,34 +390,56 @@
                                 <i class="fa-solid fa-diamond-turn-right"></i> Drive Now
                             </button>
                             <div style="display:none; position:absolute; bottom:100%; left:0; right:0; background:var(--bg-card); border:1px solid var(--border-light); border-radius:6px; margin-bottom:4px; z-index:10; box-shadow:0 4px 12px rgba(0,0,0,0.5); overflow:hidden;">
-                                <a href="https://www.google.com/maps/dir/?api=1&destination=${station.lat},${station.lng}&travelmode=driving" target="_blank" onclick="if(window.startArrivalTracking)window.startArrivalTracking(${station.lat},${station.lng},'${String(station.name || 'Gas Station').replace(/['"\\<>]/g, '')}');" style="display:flex; align-items:center; gap:10px; padding:10px; color:var(--text-main); text-decoration:none; font-size:12px; border-bottom:1px solid var(--border-light); transition:background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'"><i class="fa-brands fa-google" style="color:#4285F4; font-size:14px;"></i> Google Maps</a>
-                                <a href="https://waze.com/ul?ll=${station.lat},${station.lng}&navigate=yes" target="_blank" onclick="if(window.startArrivalTracking)window.startArrivalTracking(${station.lat},${station.lng},'${String(station.name || 'Gas Station').replace(/['"\\<>]/g, '')}');" style="display:flex; align-items:center; gap:10px; padding:10px; color:var(--text-main); text-decoration:none; font-size:12px; transition:background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'"><i class="fa-brands fa-waze" style="color:#00D3FF; font-size:14px;"></i> Waze</a>
+                                <a href="https://www.google.com/maps/dir/?api=1&destination=${station.lat},${station.lng}&travelmode=driving" target="_blank" onclick="if(window.startArrivalTracking)window.startArrivalTracking(${station.lat},${station.lng},'${safeJsName}');" style="display:flex; align-items:center; gap:10px; padding:10px; color:var(--text-main); text-decoration:none; font-size:12px; border-bottom:1px solid var(--border-light); transition:background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'"><i class="fa-brands fa-google" style="color:#4285F4; font-size:14px;"></i> Google Maps</a>
+                                <a href="https://waze.com/ul?ll=${station.lat},${station.lng}&navigate=yes" target="_blank" onclick="if(window.startArrivalTracking)window.startArrivalTracking(${station.lat},${station.lng},'${safeJsName}');" style="display:flex; align-items:center; gap:10px; padding:10px; color:var(--text-main); text-decoration:none; font-size:12px; transition:background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'"><i class="fa-brands fa-waze" style="color:#00D3FF; font-size:14px;"></i> Waze</a>
                             </div>
                         </div>
                         <button onclick="window.openSuggestModal(${station.id})" style="background:transparent; border:1px solid var(--accent-green); color:var(--accent-green); border-radius:6px; padding:8px 12px; font-weight:600; font-size:12px; cursor:pointer; display:flex; justify-content:center; align-items:center; gap:6px; width:100%;"><i class="fa-solid fa-tags"></i> Suggest Price</button>
                     </div>
                 </div>`;
 
-            L.marker([station.lat, station.lng], { icon }).addTo(markersLayer).bindPopup(popupHtml);
+            const marker = L.marker([station.lat, station.lng], { icon }).addTo(markersLayer).bindPopup(popupHtml);
+            stationMarkers[station.id] = { marker, station };
 
             const allPricesHtml = (station.prices && station.prices.length)
                 ? station.prices
                     .filter(p => Number(p.price) > 0)
-                    .map(p => `<span style="display:inline-block; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.1); border-radius:4px; padding:2px 6px; font-size:10px; color:#cbd5e1; margin:2px 4px 0 0;">${p.label}: <strong style="color:#22c55e;">${formatPrice(p.price)}</strong></span>`)
+                    .map(p => `<span style="display:inline-block; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.1); border-radius:4px; padding:2px 6px; font-size:10px; color:#cbd5e1; margin:2px 4px 0 0;">${escMapHtml(p.label)}: <strong style="color:#22c55e;">${formatPrice(p.price)}</strong></span>`)
                     .join('')
                 : '<span style="font-size:10px; color:var(--text-muted);">No prices set</span>';
 
             cardList.innerHTML += `
-                <div class="station-card card-green" onclick="window.map.flyTo([${station.lat}, ${station.lng}], 16)">
-                    <div class="brand-icon" style="background:#22c55e20; color:#22c55e; border:1px solid #22c55e50;"><i class="fas fa-gas-pump"></i></div>
-                    <div class="station-info">
-                        <h4>${station.name}</h4>
-                        <p><i class="fas fa-location-arrow"></i> ${distKm.toFixed(2)} km away</p>
-                        <div style="margin-top:4px; display:flex; flex-wrap:wrap;">${allPricesHtml}</div>
+                <div class="station-card card-green" data-station-id="${station.id}" onclick="window.focusStationInFinder(${station.id})">
+                    <div class="station-card-top">
+                        <div class="brand-icon" style="background:#22c55e20; color:#22c55e; border:1px solid #22c55e50;"><i class="fas fa-gas-pump"></i></div>
+                        <div class="station-info">
+                            <h4>${safeName}</h4>
+                            ${station.address ? `<div style="font-size:11px; color:var(--text-muted); margin-top:2px;">${escMapHtml(station.address)}</div>` : ''}
+                            <p><i class="fas fa-location-arrow"></i> ${distKm != null ? distKm.toFixed(2) + ' km away' : 'Distance unavailable'}</p>
+                            <div style="margin-top:4px; display:flex; flex-wrap:wrap;">${allPricesHtml}</div>
+                        </div>
+                        <div class="station-price" style="text-align:right;">
+                            <div>${best ? formatPrice(best.price) : '—'}</div>
+                            ${best && best.label ? `<div style="font-size:10px; color:var(--text-muted); font-weight:500;">${escMapHtml(best.label)}</div>` : ''}
+                        </div>
                     </div>
-                    <div class="station-price" style="text-align:right;">
-                        <div>${best ? formatPrice(best.price) : '—'}</div>
-                        ${best && best.label ? `<div style="font-size:10px; color:var(--text-muted); font-weight:500;">${best.label}</div>` : ''}
+                    <div class="station-card-actions" onclick="event.stopPropagation()">
+                        <div style="position:relative; flex:1;">
+                            <button type="button" class="station-card-btn primary" onclick="window.toggleCardDriveMenu(this, event)">
+                                <i class="fa-solid fa-diamond-turn-right"></i> Drive Now
+                            </button>
+                            <div class="station-drive-menu">
+                                <a href="https://www.google.com/maps/dir/?api=1&destination=${station.lat},${station.lng}&travelmode=driving" target="_blank" onclick="if(window.startArrivalTracking)window.startArrivalTracking(${station.lat},${station.lng},'${safeJsName}');">
+                                    <i class="fa-brands fa-google" style="color:#4285F4; font-size:14px;"></i> Google Maps
+                                </a>
+                                <a href="https://waze.com/ul?ll=${station.lat},${station.lng}&navigate=yes" target="_blank" onclick="if(window.startArrivalTracking)window.startArrivalTracking(${station.lat},${station.lng},'${safeJsName}');">
+                                    <i class="fa-brands fa-waze" style="color:#00D3FF; font-size:14px;"></i> Waze
+                                </a>
+                            </div>
+                        </div>
+                        <button type="button" class="station-card-btn outline" onclick="window.openSuggestModal(${station.id})">
+                            <i class="fa-solid fa-tags"></i> Suggest Price
+                        </button>
                     </div>
                 </div>`;
         });

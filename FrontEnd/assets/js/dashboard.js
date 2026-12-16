@@ -14,6 +14,16 @@
     const countdownEl = document.getElementById('dashRefreshCountdown');
     const lowFuelBanner = document.getElementById('lowFuelBanner');
     const mlNoticeEl = document.getElementById('dashMlNotice');
+    const mlNoticeTextEl = document.getElementById('dashMlNoticeText');
+    const hideMlNoticeBtn = document.getElementById('hideDashMlNoticeBtn');
+    const ML_NOTICE_HIDE_KEY = 'ifuelmo_hide_ml_notice';
+
+    if (hideMlNoticeBtn) {
+        hideMlNoticeBtn.addEventListener('click', () => {
+            try { localStorage.setItem(ML_NOTICE_HIDE_KEY, '1'); } catch (e) {}
+            if (mlNoticeEl) mlNoticeEl.classList.add('hidden');
+        });
+    }
 
     const offlineModal = document.getElementById('offlineModal');
     const closeModalBtn = document.getElementById('closeModalBtn');
@@ -33,6 +43,12 @@
     let mlRate = null;
     let avgSpeedKmh = 28.0;
     let activeTankLiters = window.IFUELMO_TANK_LITERS || 4.2;
+    let alertThresholdPct = Number.isFinite(Number(window.IFUELMO_ALERT_THRESHOLD))
+        ? Math.max(0, Math.min(100, Number(window.IFUELMO_ALERT_THRESHOLD)))
+        : 25;
+    let alertMode = ['hybrid', 'auto', 'manual'].includes(window.IFUELMO_ALERT_MODE)
+        ? window.IFUELMO_ALERT_MODE
+        : 'hybrid';
     let lastValidData = { percent: 0, liters: 0, capacity: activeTankLiters };
     let nextPollAt = Date.now() + POLL_RATE_MS;
 
@@ -88,14 +104,33 @@
         const kmUntilReserve = Math.max(0, estRangeKm - smartReserveKm);
         const minsUntilRefuel = (kmUntilReserve / Math.max(10, avgSpeedKmh)) * 60;
         const totalMinsLeft = (estRangeKm / Math.max(10, avgSpeedKmh)) * 60;
-        const isLowFuel = isOnline && displayPercent > 0 && estRangeKm <= smartReserveKm;
+
+        // Evaluate both Automatic Smart Reserve and Manual Threshold (%)
+        const autoLow = isOnline && displayPercent > 0 && estRangeKm <= smartReserveKm;
+        const manualLow = isOnline && displayPercent > 0 && alertThresholdPct > 0 && displayPercent <= alertThresholdPct;
+        let isLowFuel = false;
+        if (alertMode === 'auto') {
+            isLowFuel = autoLow;
+        } else if (alertMode === 'manual') {
+            isLowFuel = manualLow;
+        } else {
+            isLowFuel = autoLow || manualLow;
+        }
+
+        const triggeredByManualOnly = manualLow && (!autoLow || alertMode === 'manual');
+        const autoNear = estRangeKm <= smartReserveKm * 2;
+        const manualNear = alertThresholdPct > 0 && displayPercent <= Math.min(100, alertThresholdPct + 10);
+        const isNearLow = isOnline && displayPercent > 0 && (
+            alertMode === 'auto' ? autoNear :
+            (alertMode === 'manual' ? manualNear : (autoNear || manualNear))
+        );
 
         if (percentBig) percentBig.innerHTML = displayPercent + '<span>%</span>';
         if (litersBig) litersBig.textContent = displayLiters;
         if (rangeEl) rangeEl.textContent = Math.max(0, Math.round(estRangeKm));
         if (refuelTimeEl) {
             if (displayPercent <= 0) refuelTimeEl.textContent = '—';
-            else if (estRangeKm <= smartReserveKm) refuelTimeEl.textContent = 'Now!';
+            else if (isLowFuel) refuelTimeEl.textContent = 'Now!';
             else refuelTimeEl.textContent = '~' + formatDurationCompact(minsUntilRefuel);
         }
         if (tankCapEl && tankCapacity) { tankCapEl.textContent = Number(tankCapacity).toFixed(1); activeTankLiters = Number(tankCapacity); }
@@ -104,19 +139,21 @@
             lowFuelBanner.classList.toggle('hidden', !isLowFuel);
             const bannerTextEl = document.getElementById('lowFuelBannerText');
             if (bannerTextEl && isLowFuel) {
-                bannerTextEl.textContent = `Low fuel — ~${Math.max(0, Math.round(estRangeKm))} km (~${formatDurationCompact(totalMinsLeft)} riding) left!`;
+                bannerTextEl.textContent = triggeredByManualOnly
+                    ? `Low fuel (${displayPercent}% ≤ ${Math.round(alertThresholdPct)}% threshold) — ~${Math.max(0, Math.round(estRangeKm))} km (~${formatDurationCompact(totalMinsLeft)} riding) left!`
+                    : `Low fuel — ~${Math.max(0, Math.round(estRangeKm))} km (~${formatDurationCompact(totalMinsLeft)} riding) left!`;
             }
         }
 
         if (gaugeFill) {
             const offset = MAX_ARC_LENGTH - ((displayPercent / 100) * MAX_ARC_LENGTH);
             gaugeFill.style.strokeDashoffset = offset;
-            if (displayPercent > 0 && estRangeKm <= smartReserveKm) gaugeFill.style.stroke = '#ef4444';
-            else if (displayPercent > 0 && estRangeKm <= smartReserveKm * 2) gaugeFill.style.stroke = '#eab308';
+            if (isLowFuel) gaugeFill.style.stroke = '#ef4444';
+            else if (isNearLow) gaugeFill.style.stroke = '#eab308';
             else gaugeFill.style.stroke = '#22c55e';
         }
 
-        // --- SMART DYNAMIC LOW FUEL MODAL LOGIC ---
+        // --- HYBRID (AUTOMATIC SMART + MANUAL THRESHOLD) LOW FUEL MODAL LOGIC ---
         const lowFuelModal = document.getElementById('lowFuelModal');
 
         if (isLowFuel) {
@@ -152,15 +189,27 @@
                 }
             }
         } else {
-            // Fuel is safe (outside dynamic reserve or 0%)
+            // Fuel is safe (outside active alert trigger or 0%)
             if (lowFuelModal) lowFuelModal.classList.add('hidden');
-            // Clear all alarms if fuel is back above reserve
-            if (estRangeKm > smartReserveKm) {
+            // Clear all alarms if fuel is back in safe range
+            if (displayPercent > 0) {
                 localStorage.removeItem('lowFuelSnoozeUntil');
                 localStorage.removeItem('lastLowFuelAlert');
             }
         }
     }
+
+    window.updateFuelAlertConfig = function (pct, mode) {
+        if (pct !== null && pct !== undefined && isFinite(Number(pct))) {
+            alertThresholdPct = Math.max(0, Math.min(100, Number(pct)));
+        }
+        if (['hybrid', 'auto', 'manual'].includes(mode)) {
+            alertMode = mode;
+        }
+        if (lastValidData) {
+            updateUI(lastValidData.percent, lastValidData.liters, lastValidData.capacity, badge ? badge.classList.contains('online') : true);
+        }
+    };
 
     // --- SNOOZE FUNCTION ---
     window.snoozeLowFuel = function () {
@@ -172,7 +221,7 @@
 
         // Show a toast
         if (window.showCustomToast) {
-            window.showCustomToast('⚠️ Low fuel alert snoozed for 5 minutes.', 'error');
+            window.showCustomToast('Low fuel alert snoozed for 5 minutes.', 'error');
         }
     };
 
@@ -219,17 +268,14 @@
                 mlRate = Number(data.predicted_consumption_rate);
                 if (Number(data.avg_speed_kmh) > 0) avgSpeedKmh = Number(data.avg_speed_kmh);
                 if (mlNoticeEl) {
-                    if (data.low_confidence && data.confidence_note) {
-                        mlNoticeEl.textContent = '⚠ ' + data.confidence_note;
-                        mlNoticeEl.classList.remove('hidden');
-                    } else {
-                        mlNoticeEl.classList.add('hidden');
-                    }
+                    try { localStorage.removeItem(ML_NOTICE_HIDE_KEY); } catch (e) {}
+                    mlNoticeEl.classList.add('hidden');
                 }
                 if (lastValidData.liters) updateUI(lastValidData.percent, lastValidData.liters, lastValidData.capacity, badge ? badge.classList.contains('online') : true);
             } else if (mlNoticeEl) {
-                mlNoticeEl.textContent = '⚠ No ML prediction yet — range uses default fallback until enough riding data is recorded.';
-                mlNoticeEl.classList.remove('hidden');
+                const isHiddenByUser = localStorage.getItem(ML_NOTICE_HIDE_KEY) === '1';
+                if (mlNoticeTextEl) mlNoticeTextEl.textContent = 'No ML prediction yet — range uses default fallback until enough riding data is recorded.';
+                mlNoticeEl.classList.toggle('hidden', isHiddenByUser);
             }
         } catch (e) { /* silent */ }
     }
@@ -251,6 +297,14 @@
 
             if (data.success && data.paired) {
                 isPaired = true;
+                if (data.device) {
+                    if (data.device.alertThresholdPct != null && isFinite(Number(data.device.alertThresholdPct))) {
+                        alertThresholdPct = Math.max(0, Math.min(100, Number(data.device.alertThresholdPct)));
+                    }
+                    if (['hybrid', 'auto', 'manual'].includes(data.device.alertMode)) {
+                        alertMode = data.device.alertMode;
+                    }
+                }
 
                 if (data.reading && data.reading.created_at) {
                     const tsTime = new Date(data.reading.created_at).getTime();

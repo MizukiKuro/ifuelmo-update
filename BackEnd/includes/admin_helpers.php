@@ -155,3 +155,70 @@ function validate_decimal($v, $min, $max): ?float {
 function validate_lat($v): ?float { return validate_decimal($v, -90, 90); }
 function validate_lng($v): ?float { return validate_decimal($v, -180, 180); }
 function s(string $v, int $max): string { return mb_substr(trim($v), 0, $max); }
+
+if (!function_exists('ifuelmo_normalize_station_brand')) {
+    /**
+     * Normalizes station brand names using both the explicit brand column and branch name fallback.
+     */
+    function ifuelmo_normalize_station_brand(?string $rawBrand, string $stationName = ''): string
+    {
+        $candidate = trim((string)$rawBrand);
+        $haystack = strtolower($candidate !== '' ? $candidate : trim($stationName));
+        if ($haystack === '') {
+            return 'Independent';
+        }
+
+        $brandRules = [
+            'Petron'      => ['petron'],
+            'Shell'       => ['shell'],
+            'Caltex'      => ['caltex'],
+            'SEAOIL'      => ['seaoil', 'sea oil'],
+            'Phoenix'     => ['phoenix'],
+            'RePhil'      => ['rephil'],
+            'Jetti'       => ['jetti'],
+            'Total'       => ['total'],
+            'PTT'         => ['ptt'],
+            'Star Oil'    => ['star oil', 'staroil'],
+            'Light Fuels' => ['light fuels', 'lights fuel', 'light fuel'],
+            'Blu Energy'  => ['blu energy'],
+            'FERC Fuels'  => ['ferc'],
+            'Cebu Zebra'  => ['cebu zebra', 'zebra'],
+            'Orient Fuel' => ['orient fuel', 'orient'],
+        ];
+
+        foreach ($brandRules as $canonical => $needles) {
+            foreach ($needles as $needle) {
+                if (strpos($haystack, $needle) !== false) {
+                    return $canonical;
+                }
+            }
+        }
+
+        return $candidate !== '' ? $candidate : 'Independent';
+    }
+}
+
+if (!function_exists('ifuelmo_extract_station_area')) {
+    /**
+     * Extracts the city/municipality/area label from a station's address or branch name.
+     */
+    function ifuelmo_extract_station_area(?string $address, string $stationName = ''): string
+    {
+        $text = strtolower(trim((string)$address) . ' ' . trim($stationName));
+        $areas = [
+            'Lapu-Lapu'   => ['lapu-lapu', 'lapulapu', 'pajo', 'gun-ob', 'basak', 'canjulao', 'looc', 'babag', 'sangi', 'marigondon'],
+            'Mandaue'     => ['mandaue', 'cambaro', 'tipolo', 'alang-alang', 'plaridel', 'ouano', 'cortes'],
+            'Cordova'     => ['cordova', 'dapitan'],
+            'Consolacion' => ['consolacion'],
+            'Cebu City'   => ['cebu city'],
+        ];
+        foreach ($areas as $label => $keywords) {
+            foreach ($keywords as $kw) {
+                if (strpos($text, $kw) !== false) {
+                    return $label;
+                }
+            }
+        }
+        return 'Metro Cebu';
+    }
+}

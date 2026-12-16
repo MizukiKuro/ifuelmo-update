@@ -632,7 +632,8 @@
                 guideEl.textContent = `Guiding route on map${tip}`;
                 guideEl.classList.remove('hidden');
             } else if (fuelForecastAdvice) {
-                guideEl.textContent = `💡 ${fuelForecastAdvice}`;
+                guideEl.innerHTML = `<i class="fa-solid fa-lightbulb" style="color:#e5a00d;margin-right:4px;"></i> `;
+                guideEl.appendChild(document.createTextNode(fuelForecastAdvice));
                 guideEl.classList.remove('hidden');
             } else {
                 guideEl.classList.add('hidden');
@@ -1255,6 +1256,29 @@
         const page = document.getElementById('ifuelmoNavPage');
         const toggle = document.getElementById('navSheetToggle');
         const chevron = document.getElementById('navSheetChevron');
+        const detailsToggleBtn = document.getElementById('navToggleDetailsBtn');
+
+        function applyDetailsVisibility(hidden) {
+            if (page) page.classList.toggle('hud-details-hidden', hidden);
+            if (detailsToggleBtn) {
+                detailsToggleBtn.classList.toggle('is-hidden-state', hidden);
+                detailsToggleBtn.title = hidden
+                    ? 'Show ESP32 status & recommended station'
+                    : 'Hide ESP32 status & recommended station';
+                detailsToggleBtn.innerHTML = hidden
+                    ? '<i class="fa-solid fa-eye"></i> Show Status &amp; Pick'
+                    : '<i class="fa-solid fa-eye-slash"></i> Hide Status &amp; Pick';
+            }
+        }
+
+        const savedDetailsHidden = localStorage.getItem('ifuelmo_nav_details_hidden') === '1';
+        applyDetailsVisibility(savedDetailsHidden);
+
+        detailsToggleBtn?.addEventListener('click', () => {
+            const nextHidden = !(page?.classList.contains('hud-details-hidden'));
+            try { localStorage.setItem('ifuelmo_nav_details_hidden', nextHidden ? '1' : '0'); } catch (e) {}
+            applyDetailsVisibility(nextHidden);
+        });
 
         toggle?.addEventListener('click', () => {
             if (!sheet) return;
